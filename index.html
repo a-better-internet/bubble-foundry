@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bubble Foundry</title>
+<!-- ============================================================
+     Bubble Foundry — a water synthesiser built from single bubbles.
+     Single self-contained file. See SPEC.md for decisions.
+     Sections: CSS → HTML → worklet source → engine/physics →
+               renderer → UI → export
+     ============================================================ -->
+<style>
+/* ======================= CSS ======================= */
+:root{
+  --bg:#0f1a22; --panel:#15232d; --panel2:#1a2b37; --border:#24384a; --text:#d8e6ee; --dim:#7f98a8;
+  --accent:#2b9fd0; --accent2:#5fc4ee; --warm:#ff9a3c; --bad:#e05a5a;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-columns:264px minmax(0,1fr) 284px;grid-template-rows:42px minmax(0,1fr) 200px;
+  height:100vh;gap:1px;background:var(--border)}
+header{grid-column:1/4;background:var(--panel);display:flex;align-items:center;gap:16px;padding:0 14px}
+header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.02em}
+header h1 span{color:var(--accent)}
+header .tag{color:var(--dim);font-size:12px}
+header .sp{flex:1}
+.panel{background:var(--panel);overflow-y:auto;overflow-x:hidden;padding:8px 12px 16px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+#center{position:relative;background:#0a141b;min-width:0;min-height:0}
+#tank{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#bottom{grid-column:1/4;display:grid;grid-template-columns:minmax(0,1fr) 560px;gap:1px;background:var(--border);min-height:0}
+#specWrap{position:relative;background:#081016;min-width:0}
+#spec{position:absolute;inset:0;width:100%;height:100%;display:block}
+#transport{background:var(--panel);padding:8px 12px;overflow-y:auto}
+.sec{border-top:1px solid var(--border);padding:8px 0 6px}
+.sec:first-child{border-top:0}
+.sec h3{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);
+  display:flex;align-items:center;gap:8px}
+.sec h3 .grow{flex:1}
+.ctl{margin:5px 0}
+.ctl .row{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.ctl label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#a9bfcc}
+.ctl .val{font:11.5px var(--mono);color:var(--accent2);white-space:nowrap}
+input[type=range]{width:100%;margin:3px 0 0;accent-color:var(--accent);height:16px}
+input[type=range]:disabled{opacity:.35}
+select,button,input[type=number]{font:inherit;font-size:12px;color:var(--text);background:var(--panel2);border:1px solid var(--border);
+  border-radius:4px;padding:4px 8px}
+select{width:100%}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.on{background:var(--accent);border-color:var(--accent);color:#04121a;font-weight:600}
+button.rec.on{background:var(--bad);border-color:var(--bad);color:#fff}
+.tools{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.tools button{padding:6px 2px;font-size:11.5px;text-align:center}
+.tools button kbd{display:block;font:10px var(--mono);opacity:.65}
+.sw{position:relative;width:30px;height:16px;flex:none}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw span{position:absolute;inset:0;background:#24384a;border-radius:8px;transition:.15s;cursor:pointer}
+.sw span:before{content:"";position:absolute;width:12px;height:12px;left:2px;top:2px;background:#9fb4c2;border-radius:50%;transition:.15s}
+.sw input:checked+span{background:var(--accent)}
+.sw input:checked+span:before{transform:translateX(14px);background:#fff}
+.chk{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#a9bfcc;margin:6px 0}
+.hint{font-size:11px;color:var(--dim);margin:4px 0}
+.badge{display:inline-block;font:10px var(--mono);padding:1px 6px;border-radius:9px;border:1px solid var(--warm);color:var(--warm);
+  letter-spacing:.04em;text-transform:none}
+.badge.ok{border-color:var(--accent);color:var(--accent2)}
+.readouts{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:11px;color:var(--dim)}
+.readouts b{font:11.5px var(--mono);color:var(--accent2);font-weight:400;text-align:right}
+#curve{width:100%;height:120px;display:block;background:#0c1820;border:1px solid var(--border);border-radius:4px;cursor:ns-resize;touch-action:none}
+#hud{position:absolute;left:10px;top:8px;font:11.5px var(--mono);color:#b9d3e0;pointer-events:none;text-shadow:0 1px 2px #000;line-height:1.5}
+#hud .t{color:var(--accent2)}
+#hudR{position:absolute;right:10px;top:8px;font:11px var(--mono);color:var(--dim);pointer-events:none;text-align:right;line-height:1.5}
+#unlock{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(6,14,20,.55);z-index:5;cursor:pointer}
+#unlock div{background:var(--panel);border:1px solid var(--accent);padding:14px 22px;border-radius:6px;text-align:center}
+#unlock b{display:block;font-size:15px;margin-bottom:4px}
+#unlock.hidden{display:none}
+.trow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.trow .lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#a9bfcc}
+.trow select{width:auto}
+.mono{font-family:var(--mono)}
+#recTime{font:12px var(--mono);color:var(--accent2);min-width:48px;display:inline-block}
+#exports{font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 10px}
+#exports a{color:var(--accent2)}
+#status{font:11px var(--mono);color:var(--dim);min-height:15px}
+#meter{width:120px;height:8px;background:#0b151c;border:1px solid var(--border);border-radius:2px;position:relative;overflow:hidden}
+#meter i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--accent),#8fe0ff 75%,var(--warm) 92%,var(--bad));width:0}
+.tsec{display:none}
+.tsec.show{display:block}
+</style>
+</head>
+<body>
+<!-- ======================= HTML ======================= -->
+<div id="app">
+  <header>
+    <h1>Bubble <span>Foundry</span></h1>
+    <span class="tag">water synthesised one bubble at a time</span>
+    <span class="sp"></span>
+    <span class="tag">Master</span>
+    <input type="range" id="master" min="0" max="1" step="0.01" value="0.8" style="width:110px">
+    <span class="val mono" id="masterVal" style="color:var(--accent2);font-size:11.5px;width:60px;white-space:nowrap">−1.9 dB</span>
+    <div id="meter"><i></i></div>
+  </header>
+
+  <aside class="panel" id="left">
+    <div class="sec">
+      <h3>Tool <span class="grow"></span><span class="hint" style="margin:0;text-transform:none;letter-spacing:0">keys 1–4</span></h3>
+      <div class="tools" id="tools">
+        <button data-tool="bubble">Bubble<kbd>1</kbd></button>
+        <button data-tool="drip">Drip<kbd>2</kbd></button>
+        <button data-tool="faucet">Faucet<kbd>3</kbd></button>
+        <button data-tool="hand">Hand<kbd>4</kbd></button>
+      </div>
+      <div class="tsec" data-for="bubble" id="tsBubble"></div>
+      <div class="tsec" data-for="drip" id="tsDrip"></div>
+      <div class="tsec" data-for="faucet" id="tsFaucet"></div>
+      <div class="tsec" data-for="hand" id="tsHand"></div>
+    </div>
+    <div class="sec" id="secRain"></div>
+    <div class="sec" id="secBoil"></div>
+    <div class="sec" id="secVent"></div>
+  </aside>
+
+  <main id="center">
+    <canvas id="tank"></canvas>
+    <div id="hud"></div>
+    <div id="hudR"></div>
+    <div id="unlock"><div><b>Click to start audio</b><span class="hint">or press any key — the tank works either way</span></div></div>
+  </main>
+
+  <aside class="panel" id="right">
+    <div class="sec" id="secLiquid"></div>
+    <div class="sec" id="secVessel"></div>
+    <div class="sec" id="secListener"></div>
+    <div class="sec">
+      <h3>Bubble size distribution <span class="grow"></span><span class="hint" style="margin:0;text-transform:none;letter-spacing:0">dbl-click: reset</span></h3>
+      <canvas id="curve"></canvas>
+      <div class="hint">Multiplies how likely each radius is (0.2–10 mm, log). Bars: recent spawns.</div>
+    </div>
+    <div class="sec">
+      <h3>Engine</h3>
+      <div class="readouts">
+        <span>Voices active</span><b id="roVoices">0</b>
+        <span>Splash voices</span><b id="roNoise">0</b>
+        <span>Statistical layer</span><b id="roStat">0 %</b>
+        <span>Bubbles / s</span><b id="roRate">0</b>
+        <span>Vessel air column f1</span><b id="roF1">—</b>
+        <span>Liquid depth</span><b id="roDepth">—</b>
+        <span>Gain rider</span><b id="roGain">0.0 dB</b>
+      </div>
+    </div>
+  </aside>
+
+  <section id="bottom">
+    <div id="specWrap"><canvas id="spec"></canvas></div>
+    <div id="transport">
+      <div class="trow">
+        <span class="lbl">Preset</span>
+        <select id="preset"></select>
+        <button id="savePreset" title="Save current settings as a JSON file">Save JSON</button>
+        <button id="loadPreset" title="Load settings from a JSON file">Load JSON</button>
+        <input type="file" id="presetFile" accept=".json,application/json" style="display:none">
+      </div>
+      <div class="trow">
+        <button id="recBtn" class="rec">● Record</button><span id="recTime">0:00.0</span>
+        <label class="chk" style="margin:0"><span class="sw"><input type="checkbox" id="stems" checked><span></span></span>Stems</label>
+        <span class="lbl">Seed</span><input type="number" id="seed" value="1" min="1" max="99999" style="width:72px">
+      </div>
+      <div class="trow">
+        <span class="lbl">Loop</span>
+        <select id="loopLen"><option value="10">10 s</option><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">120 s</option></select>
+        <span class="lbl">Crossfade</span>
+        <input type="range" id="xfade" min="0.5" max="5" step="0.1" value="2" style="width:100px">
+        <span class="mono" id="xfadeVal" style="color:var(--accent2);font-size:11.5px">2.0 s</span>
+        <button id="exportBtn">Export loop</button>
+        <button id="auditionBtn" disabled>▶ Audition</button>
+      </div>
+      <div id="status">Loop export renders the ambient sources (rain, boil, vent, auto-drip) offline at 48 kHz / 24-bit.</div>
+      <div id="exports"></div>
+    </div>
+  </section>
+</div>
+
+<!-- ======================= WORKLET SOURCE ======================= -->
+<script type="text/worklet" id="worklet-src">
+// Runs on the audio thread. No allocation inside process() except one
+// buffer set per 16384-frame record chunk (see SPEC §2.9).
+const ST = 10;                 // event stride (Float64): t(frame), kind, 8 payload slots
+// parameter indices (must match main thread PARAM table)
+const P_LISTEN=0,P_MUFFLE=1,P_STREAM=2,P_STREAMF=3,P_STREAMPAN=4,P_WASH=5,P_SED=6,P_HISS=7,P_RUMBLE=8,
+      P_COLF=9,P_COLG=10,P_B1=11,P_B2=12,P_B3=13,P_BODYG=14,P_REVMIX=15,P_REVRT=16,P_MASTER=17,
+      P_STAT0=18,P_BED=26,P_BEDF=27,P_REVDAMP=28,NP=32;
+const STAT_FC=[125,250,500,1000,2000,4000,8000,16000], STAT_Q=1.41, NVAR=1/3;
+const AIR_BUB=0.708, HYDRO_BUB=1.413, HYDRO_SPL=0.25; // listener gains (SPEC §2.4) [tune]
+
+class BFProc extends AudioWorkletProcessor{
+  constructor(options){
+    super();
+    const o=(options&&options.processorOptions)||{};
+    const sr=this.sr=sampleRate;
+    this.rs=((o.seed|0)*2654435761)|0 || 0x1234567;
+    // sine table with guard point
+    this.TN=4096; this.T=new Float32Array(4097);
+    for(let i=0;i<=4096;i++) this.T[i]=Math.sin(2*Math.PI*i/4096);
+    // ---- sine voice pool (Struct of Arrays) ----
+    const V=this.V=1024;
+    this.ph=new Float64Array(V); this.w=new Float64Array(V); this.dw=new Float64Array(V); this.wm=new Float64Array(V);
+    this.amp=new Float32Array(V); this.dm=new Float32Array(V); this.att=new Float32Array(V); this.am=new Float32Array(V);
+    this.pl=new Float32Array(V); this.pr=new Float32Array(V); this.bus=new Uint8Array(V);
+    this.dly=new Int32Array(V); this.left=new Int32Array(V);
+    this.act=new Int32Array(V); this.nAct=0; this.free=new Int32Array(V); this.nFree=V;
+    for(let i=0;i<V;i++) this.free[i]=V-1-i;
+    // ---- noise-burst pool (splashes, pops) ----
+    const NB=this.NB=256;
+    this.namp=new Float32Array(NB); this.ndm=new Float32Array(NB); this.natt=new Float32Array(NB); this.nam=new Float32Array(NB);
+    this.na1=new Float32Array(NB); this.na2=new Float32Array(NB); this.na3=new Float32Array(NB); this.nk=new Float32Array(NB);
+    this.nz1=new Float32Array(NB); this.nz2=new Float32Array(NB); this.npl=new Float32Array(NB); this.npr=new Float32Array(NB);
+    this.nbus=new Uint8Array(NB); this.ndly=new Int32Array(NB); this.nleft=new Int32Array(NB);
+    this.nact=new Int32Array(NB); this.nnAct=0; this.nfree=new Int32Array(NB); this.nnFree=NB;
+    for(let i=0;i<NB;i++) this.nfree[i]=NB-1-i;
+    this.stolen=0;
+    // ---- event queue ----
+    this.offline=!!o.events;
+    if(this.offline){ this.q=o.events; this.qh=0; this.qn=o.events.length/ST; }
+    else { this.qcap=32768; this.q=new Float64Array(this.qcap*ST); this.qn=0; }
+    // ---- params: target P, smoothed S ----
+    this.P=new Float32Array(NP); this.S=new Float32Array(NP);
+    const D=this.P;
+    D[P_LISTEN]=0; D[P_MUFFLE]=0; D[P_STREAMF]=2000; D[P_STREAMPAN]=0.5; D[P_RUMBLE]=0.01; D[P_COLF]=500;
+    D[P_B1]=1000; D[P_B2]=2000; D[P_B3]=3000; D[P_REVRT]=1; D[P_MASTER]=0.8; D[P_BEDF]=4000; D[P_REVDAMP]=0.3;
+    this.S.set(D);
+    this.kSm=1-Math.exp(-128/(0.03*sr));   // 30 ms smoothing per block
+    this.kSt=1-Math.exp(-128/(0.05*sr));   // 50 ms for statistical bands
+    // ---- bus scratch ----
+    const N=128;
+    this.BL=new Float32Array(N); this.BR=new Float32Array(N); this.SL=new Float32Array(N); this.SR=new Float32Array(N);
+    this.oB=[new Float32Array(N),new Float32Array(N)]; this.oS=[new Float32Array(N),new Float32Array(N)]; this.oV=[new Float32Array(N),new Float32Array(N)];
+    // ---- continuous layer filter states ----
+    this.st=new Float32Array(64); // generic states
+    // stat bank: 8 bands × 2 ch SVF states
+    this.sz=new Float32Array(32);
+    this.sa=new Float32Array(24); // a1,a2,a3 per band
+    this.snorm=new Float32Array(8);
+    for(let b=0;b<8;b++){
+      const fc=Math.min(STAT_FC[b],0.45*sr), g=Math.tan(Math.PI*fc/sr), k=1/STAT_Q;
+      const a1=1/(1+g*(g+k)); this.sa[b*3]=a1; this.sa[b*3+1]=g*a1; this.sa[b*3+2]=g*g*a1;
+      this.snorm[b]=NVAR*Math.PI*fc/(STAT_Q*sr); // white→bp power ratio
+    }
+    this.sg=new Float32Array(8);
+    // biquads: muffle LP (2ch), column f1/3f1 (2ch), body ×3 (2ch)
+    this.mq=new Float32Array(5); this.mz=new Float32Array(4); this.lastMuf=-1;
+    this.cq=new Float32Array(6); this.cz=new Float32Array(8); this.lastColF=-1;
+    this.bq=new Float32Array(9); this.bz=new Float32Array(12); this.lastB=[-1,-1,-1];
+    // FDN reverb (4 lines)
+    const base=[1117,1543,1907,2459];
+    this.dl=[]; this.dlen=new Int32Array(4); this.dpos=new Int32Array(4); this.dlp=new Float32Array(4); this.dg=new Float32Array(4);
+    for(let i=0;i<4;i++){ const L=Math.round(base[i]*sr/48000); this.dlen[i]=L; this.dl.push(new Float32Array(L)); }
+    this.lastRT=-1;
+    // gain rider
+    this.gain=this.S[P_MASTER]; this.peakEnv=0; this.relK=Math.exp(-128/(1.5*sr));
+    // recording
+    this.rec=false; this.CH=16384; this.recBufs=null; this.recPos=0;
+    this.statCount=0; this.peakOut=0;
+    this.port.onmessage=e=>this.onMsg(e.data);
+  }
+  onMsg(m){
+    if(m.type==='ev'){
+      const a=m.data, n=a.length/ST;
+      if(this.qn+n>this.qcap){ // drop oldest-overflow (never expected)
+        const room=this.qcap-this.qn; if(room<=0) return;
+        this.q.set(a.subarray(0,room*ST),this.qn*ST); this.qn+=room; return;
+      }
+      this.q.set(a,this.qn*ST); this.qn+=n;
+    } else if(m.type==='rec'){
+      if(m.on){ this.rec=true; this.newRecBufs(); }
+      else { this.rec=false; this.flushRec(true); }
+    } else if(m.type==='panic'){
+      this.nAct=0; this.nFree=this.V; for(let i=0;i<this.V;i++) this.free[i]=this.V-1-i;
+      this.nnAct=0; this.nnFree=this.NB; for(let i=0;i<this.NB;i++) this.nfree[i]=this.NB-1-i;
+    }
+  }
+  newRecBufs(){ this.recBufs=[]; for(let c=0;c<8;c++) this.recBufs.push(new Float32Array(this.CH)); this.recPos=0; }
+  flushRec(final){
+    if(!this.recBufs) return;
+    const n=this.recPos, bufs=this.recBufs;
+    const out=final? bufs.map(b=>b.slice(0,n)) : bufs;
+    this.port.postMessage({type:'chunk',frames:n,data:out,final},out.map(b=>b.buffer));
+    this.recBufs=null;
+    if(!final) this.newRecBufs();
+  }
+  rnd(){ let s=this.rs; s^=s<<13; s^=s>>>17; s^=s<<5; this.rs=s; return (s>>>0)/4294967296; }
+  allocV(){
+    if(this.nFree>0){ const v=this.free[--this.nFree]; this.act[this.nAct++]=v; return v; }
+    // steal quietest
+    let bj=0, ba=1e9;
+    for(let j=0;j<this.nAct;j++){ const v=this.act[j]; const a=this.amp[v]; if(a<ba){ba=a;bj=j;} }
+    this.stolen++; return this.act[bj];
+  }
+  allocN(){
+    if(this.nnFree>0){ const v=this.nfree[--this.nnFree]; this.nact[this.nnAct++]=v; return v; }
+    let bj=0, ba=1e9;
+    for(let j=0;j<this.nnAct;j++){ const v=this.nact[j]; const a=this.namp[v]; if(a<ba){ba=a;bj=j;} }
+    this.stolen++; return this.nact[bj];
+  }
+  startEvent(q,b,bs){
+    let off=Math.round(q[b]-bs); if(off<0) off=0; else if(off>127) off=127;
+    const kind=q[b+1], sr=this.sr;
+    if(kind===0){ // bubble: f0,d,sigma,amp,pan,bus,chirpMax,attack
+      const f0=q[b+2], d=q[b+3], sig=q[b+4], a=q[b+5], pan=q[b+6], bus=q[b+7], cmax=q[b+8], atk=q[b+9];
+      if(f0>=0.47*sr) return;
+      const v=this.allocV();
+      this.ph[v]=0; this.w[v]=f0/sr; this.dw[v]=f0*sig/(sr*sr); this.wm[v]=Math.min(0.47,f0*Math.max(1,cmax)/sr);
+      this.amp[v]=a; this.dm[v]=Math.exp(-d/sr); this.att[v]=1; this.am[v]=Math.exp(-3/(Math.max(atk,2e-5)*sr));
+      const p=Math.min(1,Math.max(0,pan))*Math.PI/2; this.pl[v]=Math.cos(p); this.pr[v]=Math.sin(p);
+      this.bus[v]=bus|0; this.dly[v]=off; this.left[v]=Math.round(Math.min(9.2/d,2.5)*sr)+off;
+    } else if(kind===1){ // noise burst: amp,decay,fc,Q,pan,bus,attack
+      const a=q[b+2], d=q[b+3], fc=Math.min(q[b+4],0.45*sr), Q=Math.max(0.3,q[b+5]), pan=q[b+6], bus=q[b+7], atk=q[b+8];
+      const v=this.allocN();
+      const g=Math.tan(Math.PI*fc/sr), k=1/Q, a1=1/(1+g*(g+k));
+      this.na1[v]=a1; this.na2[v]=g*a1; this.na3[v]=g*g*a1; this.nk[v]=k;
+      this.nz1[v]=0; this.nz2[v]=0;
+      // normalise to unit rms: bp (peak 1) passes NVAR*pi*fc/(Q*sr) of white power
+      this.namp[v]=a/Math.sqrt(NVAR*Math.PI*fc/(Q*sr)); this.ndm[v]=Math.exp(-d/sr);
+      this.natt[v]=1; this.nam[v]=Math.exp(-3/(Math.max(atk,2e-5)*sr));
+      const p=Math.min(1,Math.max(0,pan))*Math.PI/2; this.npl[v]=Math.cos(p); this.npr[v]=Math.sin(p);
+      this.nbus[v]=bus|0; this.ndly[v]=off; this.nleft[v]=Math.round(Math.min(9.2/d,3)*sr)+off;
+    } else if(kind===2){ // param: idx, value, immediate
+      const i=q[b+2]|0; if(i>=0&&i<NP){ this.P[i]=q[b+3]; if(q[b+4]) this.S[i]=q[b+3]; }
+    }
+  }
+  // RBJ coefficient helpers (write into array at offset)
+  bp(arr,o,f,Q){ const sr=this.sr; f=Math.min(Math.max(f,20),0.45*sr);
+    const w=2*Math.PI*f/sr, al=Math.sin(w)/(2*Q), a0=1+al;
+    arr[o]=al/a0; arr[o+1]=-2*Math.cos(w)/a0; arr[o+2]=(1-al)/a0; }
+  process(inputs,outputs){
+    const N=128, sr=this.sr, bs=currentFrame, be=bs+N;
+    // ---------- events ----------
+    if(this.offline){
+      const q=this.q;
+      while(this.qh<this.qn){ const b=this.qh*ST; if(q[b]>=be) break; this.startEvent(q,b,bs); this.qh++; }
+    } else if(this.qn>0){
+      const q=this.q; let w=0;
+      for(let i=0;i<this.qn;i++){
+        const b=i*ST;
+        if(q[b]<be) this.startEvent(q,b,bs);
+        else { if(w!==i) q.copyWithin(w*ST,b,b+ST); w++; }
+      }
+      this.qn=w;
+    }
+    // ---------- params ----------
+    const P=this.P, S=this.S, k=this.kSm;
+    const m0=S[P_LISTEN];
+    for(let i=0;i<NP;i++){ if(i>=P_STAT0&&i<P_STAT0+8) S[i]+=(P[i]-S[i])*this.kSt; else S[i]+=(P[i]-S[i])*k; }
+    const m1=S[P_LISTEN];
+    // ---------- clear ----------
+    const BL=this.BL,BR=this.BR,SL=this.SL,SR=this.SR;
+    BL.fill(0);BR.fill(0);SL.fill(0);SR.fill(0);
+    // ---------- sine voices ----------
+    const T=this.T, TN=this.TN;
+    for(let j=this.nAct-1;j>=0;j--){
+      const v=this.act[j];
+      let ph=this.ph[v], w=this.w[v], dw=this.dw[v], a=this.amp[v], at=this.att[v];
+      const wm=this.wm[v], dm=this.dm[v], am=this.am[v], pl=this.pl[v], pr=this.pr[v];
+      const L=this.bus[v]===0?BL:SL, R=this.bus[v]===0?BR:SR;
+      for(let i=this.dly[v];i<N;i++){
+        const x=ph*TN, ki=x|0, s=T[ki]+(T[ki+1]-T[ki])*(x-ki);
+        const y=s*a*(1-at);
+        L[i]+=y*pl; R[i]+=y*pr;
+        a*=dm; at*=am; ph+=w; if(ph>=1) ph-=1; w+=dw; if(w>wm){ w=wm; dw=0; }
+      }
+      this.dly[v]=0; this.ph[v]=ph; this.w[v]=w; this.dw[v]=dw; this.amp[v]=a; this.att[v]=at;
+      if((this.left[v]-=N)<=0){ this.act[j]=this.act[--this.nAct]; this.free[this.nFree++]=v; }
+    }
+    // ---------- noise bursts ----------
+    let rs=this.rs;
+    for(let j=this.nnAct-1;j>=0;j--){
+      const v=this.nact[j];
+      let a=this.namp[v], at=this.natt[v], z1=this.nz1[v], z2=this.nz2[v];
+      const dm=this.ndm[v], am=this.nam[v], a1=this.na1[v], a2=this.na2[v], a3=this.na3[v], kk=this.nk[v], pl=this.npl[v], pr=this.npr[v];
+      const L=this.nbus[v]===0?BL:SL, R=this.nbus[v]===0?BR:SR;
+      for(let i=this.ndly[v];i<N;i++){
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x=(rs|0)*4.656612875e-10;
+        const v3=x-z2, v1=a1*z1+a2*v3, v2=z2+a2*z1+a3*v3; z1=2*v1-z1; z2=2*v2-z2;
+        const y=v1*kk*a*(1-at);
+        L[i]+=y*pl; R[i]+=y*pr; a*=dm; at*=am;
+      }
+      this.ndly[v]=0; this.namp[v]=a; this.natt[v]=at; this.nz1[v]=z1; this.nz2[v]=z2;
+      if((this.nleft[v]-=N)<=0){ this.nact[j]=this.nact[--this.nnAct]; this.nfree[this.nnFree++]=v; }
+    }
+    // ---------- continuous layers ----------
+    const st=this.st;
+    const lvStream=S[P_STREAM], lvWash=S[P_WASH], lvSed=S[P_SED], lvHiss=S[P_HISS], lvBed=S[P_BED];
+    if(lvStream>1e-5||lvWash>1e-5||lvSed>1e-5||lvHiss>1e-5||lvBed>1e-5){
+      // stream: bandpass SVF at P_STREAMF, Q .8, with gurgle AM
+      const fs=Math.min(S[P_STREAMF],0.45*sr), gS=Math.tan(Math.PI*fs/sr), kS=1.25, aS1=1/(1+gS*(gS+kS)), aS2=gS*aS1, aS3=gS*aS2;
+      const nS=1/Math.sqrt(NVAR*Math.PI*fs*kS/sr);
+      const pS=S[P_STREAMPAN]*Math.PI/2, sPl=Math.cos(pS), sPr=Math.sin(pS);
+      const fb=Math.min(S[P_BEDF],0.45*sr), gB=Math.tan(Math.PI*fb/sr), kB=1.4, aB1=1/(1+gB*(gB+kB)), aB2=gB*aB1, aB3=gB*aB2;
+      const nB=1/Math.sqrt(NVAR*Math.PI*fb*kB/sr);
+      const cW=1-Math.exp(-2*Math.PI*900/sr), cSd=1-Math.exp(-2*Math.PI*300/sr), cH=1-Math.exp(-2*Math.PI*3000/sr);
+      const cAm=1-Math.exp(-2*Math.PI*7/sr), cAs=1-Math.exp(-2*Math.PI*2.5/sr);
+      const nW=Math.sqrt((2-cW)/cW)*1.73, nSd=Math.sqrt((2-cSd)/cSd)*1.73*1.4, nAm=Math.sqrt((2-cAm)/cAm)*1.73*0.5, nAs=nAm*1.6;
+      for(let i=0;i<N;i++){
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x1=(rs|0)*4.656612875e-10;
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x2=(rs|0)*4.656612875e-10;
+        let l=0,r=0;
+        if(lvStream>1e-5){
+          const v3=x1-st[1], v1=aS1*st[0]+aS2*v3, v2=st[1]+aS2*st[0]+aS3*v3; st[0]=2*v1-st[0]; st[1]=2*v2-st[1];
+          st[2]+=cAm*(x2-st[2]); const am=Math.max(0,0.65+st[2]*nAm);
+          const y=v1*kS*nS*lvStream*am; l+=y*sPl; r+=y*sPr;
+        }
+        if(lvWash>1e-5){ st[3]+=cW*(x2-st[3]); const y=st[3]*nW*lvWash; l+=y; r+=y; }
+        if(lvSed>1e-5){ st[4]+=cSd*(x1-st[4]); st[5]+=cSd*(st[4]-st[5]); st[6]+=cAs*(x2-st[6]);
+          const y=st[5]*nSd*lvSed*Math.max(0,0.5+st[6]*nAs); l+=y; r+=y; }
+        if(lvHiss>1e-5){ st[7]+=cH*(x1-st[7]); st[8]+=cH*(x2-st[8]); l+=(x1-st[7])*1.9*lvHiss; r+=(x2-st[8])*1.9*lvHiss; }
+        if(lvBed>1e-5){
+          const v3=x1-st[10], v1=aB1*st[9]+aB2*v3, v2=st[10]+aB2*st[9]+aB3*v3; st[9]=2*v1-st[9]; st[10]=2*v2-st[10];
+          const u3=x2-st[12], u1=aB1*st[11]+aB2*u3, u2=st[12]+aB2*st[11]+aB3*u3; st[11]=2*u1-st[11]; st[12]=2*u2-st[12];
+          l+=v1*kB*nB*lvBed; r+=u1*kB*nB*lvBed;
+        }
+        SL[i]+=l; SR[i]+=r;
+      }
+    }
+    // statistical bubble layer (8 octave bands → bubbles bus)
+    let anyStat=false;
+    for(let b=0;b<8;b++){ const p=S[P_STAT0+b]; this.sg[b]=p>1e-12?Math.sqrt(p/this.snorm[b]):0; if(this.sg[b]>0) anyStat=true; }
+    if(anyStat){
+      const sz=this.sz, sa=this.sa, sg=this.sg, kq=1/STAT_Q;
+      for(let i=0;i<N;i++){
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x1=(rs|0)*4.656612875e-10;
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x2=(rs|0)*4.656612875e-10;
+        let l=0,r=0;
+        for(let b=0;b<8;b++){
+          const g=sg[b]; if(g===0) continue;
+          const a1=sa[b*3],a2=sa[b*3+1],a3=sa[b*3+2], o=b*4;
+          let v3=x1-sz[o+1], v1=a1*sz[o]+a2*v3, v2=sz[o+1]+a2*sz[o]+a3*v3; sz[o]=2*v1-sz[o]; sz[o+1]=2*v2-sz[o+1]; l+=v1*kq*g;
+          v3=x2-sz[o+3]; v1=a1*sz[o+2]+a2*v3; v2=sz[o+3]+a2*sz[o+2]+a3*v3; sz[o+2]=2*v1-sz[o+2]; sz[o+3]=2*v2-sz[o+3]; r+=v1*kq*g;
+        }
+        BL[i]+=l; BR[i]+=r;
+      }
+    }
+    // ---------- listener stage ----------
+    const muf=S[P_MUFFLE];
+    if(Math.abs(muf-this.lastMuf)>0.002){
+      this.lastMuf=muf; const f=4000*Math.pow(0.45,muf), w=2*Math.PI*f/sr, al=Math.sin(w)/(2*0.7071), a0=1+al, c=Math.cos(w);
+      const mq=this.mq; mq[0]=(1-c)/2/a0; mq[1]=(1-c)/a0; mq[2]=(1-c)/2/a0; mq[3]=-2*c/a0; mq[4]=(1-al)/a0;
+    }
+    const mq=this.mq, mz=this.mz, gDry=0.5*(1-muf), gLp=1-gDry;
+    const rum=S[P_RUMBLE], cR=1-Math.exp(-2*Math.PI*120/sr), nR=Math.sqrt((2-cR)/cR)*1.73*1.5;
+    const oB=this.oB, oS=this.oS;
+    for(let i=0;i<N;i++){
+      const m=m0+(m1-m0)*(i/N), ga=Math.cos(m*Math.PI/2), gh=Math.sin(m*Math.PI/2);
+      const xl=BL[i], xr=BR[i];
+      let yl=mq[0]*xl+mz[0]; mz[0]=mq[1]*xl-mq[3]*yl+mz[1]; mz[1]=mq[2]*xl-mq[4]*yl;
+      let yr=mq[0]*xr+mz[2]; mz[2]=mq[1]*xr-mq[3]*yr+mz[3]; mz[3]=mq[2]*xr-mq[4]*yr;
+      let rl=0, rr=0;
+      if(gh>1e-4){
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x1=(rs|0)*4.656612875e-10;
+        rs^=rs<<13; rs^=rs>>>17; rs^=rs<<5; const x2=(rs|0)*4.656612875e-10;
+        st[20]+=cR*(x1-st[20]); st[21]+=cR*(st[20]-st[21]); st[22]+=cR*(x2-st[22]); st[23]+=cR*(st[22]-st[23]);
+        rl=st[21]*nR*rum; rr=st[23]*nR*rum;
+      }
+      oB[0][i]=ga*AIR_BUB*(gDry*xl+gLp*yl)+gh*(HYDRO_BUB*xl+rl);
+      oB[1][i]=ga*AIR_BUB*(gDry*xr+gLp*yr)+gh*(HYDRO_BUB*xr+rr);
+      const gs=ga+gh*HYDRO_SPL;
+      oS[0][i]=gs*SL[i]; oS[1][i]=gs*SR[i];
+    }
+    this.rs=rs;
+    // ---------- vessel: air column + body + space ----------
+    const colF=S[P_COLF], colG=S[P_COLG], bodyG=S[P_BODYG], revMix=S[P_REVMIX];
+    if(Math.abs(colF-this.lastColF)>0.2){ this.lastColF=colF; this.bp(this.cq,0,colF,12); this.bp(this.cq,3,colF*3,6); }
+    for(let m=0;m<3;m++){ const f=S[P_B1+m]; if(Math.abs(f-this.lastB[m])>0.5){ this.lastB[m]=f; this.bp(this.bq,m*3,f,28); } }
+    const RT=Math.max(0.1,S[P_REVRT]);
+    if(Math.abs(RT-this.lastRT)>0.01){ this.lastRT=RT; for(let i=0;i<4;i++) this.dg[i]=Math.pow(10,-3*this.dlen[i]/(sr*RT)); }
+    const oV=this.oV, cq=this.cq, cz=this.cz, bqq=this.bq, bz=this.bz;
+    const doCol=colG>1e-4, doBody=bodyG>1e-4, doRev=revMix>1e-4;
+    const dl=this.dl, dlen=this.dlen, dpos=this.dpos, dlp=this.dlp, dg=this.dg, dmp=S[P_REVDAMP];
+    for(let i=0;i<N;i++){
+      let vl=0, vr=0;
+      if(doCol||doBody||doRev){
+        const xl=oB[0][i]+oS[0][i], xr=oB[1][i]+oS[1][i];
+        if(doCol){
+          for(let f=0;f<2;f++){
+            const o=f*3, b0=cq[o], a1=cq[o+1], a2=cq[o+2], z=f*4, gg=f===0?colG:colG*0.5;
+            let y=b0*xl+cz[z]; cz[z]=-a1*y+cz[z+1]; cz[z+1]=-b0*xl-a2*y; vl+=y*gg;
+            y=b0*xr+cz[z+2]; cz[z+2]=-a1*y+cz[z+3]; cz[z+3]=-b0*xr-a2*y; vr+=y*gg;
+          }
+        }
+        if(doBody){
+          for(let f=0;f<3;f++){
+            const o=f*3, b0=bqq[o], a1=bqq[o+1], a2=bqq[o+2], z=f*4;
+            let y=b0*xl+bz[z]; bz[z]=-a1*y+bz[z+1]; bz[z+1]=-b0*xl-a2*y; vl+=y*bodyG;
+            y=b0*xr+bz[z+2]; bz[z+2]=-a1*y+bz[z+3]; bz[z+3]=-b0*xr-a2*y; vr+=y*bodyG;
+          }
+        }
+        if(doRev){
+          const xin=(xl+xr)*0.5;
+          const y0=dl[0][dpos[0]], y1=dl[1][dpos[1]], y2=dl[2][dpos[2]], y3=dl[3][dpos[3]];
+          dlp[0]+=(1-dmp)*(y0-dlp[0]); dlp[1]+=(1-dmp)*(y1-dlp[1]); dlp[2]+=(1-dmp)*(y2-dlp[2]); dlp[3]+=(1-dmp)*(y3-dlp[3]);
+          const a=dlp[0],b=dlp[1],c=dlp[2],d=dlp[3];
+          const h0=(a+b+c+d)*0.5, h1=(a-b+c-d)*0.5, h2=(a+b-c-d)*0.5, h3=(a-b-c+d)*0.5;
+          dl[0][dpos[0]]=xin+dg[0]*h0; dl[1][dpos[1]]=xin+dg[1]*h1; dl[2][dpos[2]]=xin+dg[2]*h2; dl[3][dpos[3]]=xin+dg[3]*h3;
+          for(let q=0;q<4;q++){ if(++dpos[q]>=dlen[q]) dpos[q]=0; }
+          vl+=(y0+y2)*0.5*revMix; vr+=(y1+y3)*0.5*revMix;
+        } else if(dlp[0]!==0){ // let the tail die cleanly when space is switched off
+          for(let q=0;q<4;q++){ dlp[q]=0; dl[q].fill(0); }
+        }
+      }
+      oV[0][i]=vl; oV[1][i]=vr;
+    }
+    // ---------- gain rider (linked across stems) ----------
+    let pk=0;
+    for(let i=0;i<N;i++){ const a=Math.abs(oB[0][i]+oS[0][i]+oV[0][i]), b=Math.abs(oB[1][i]+oS[1][i]+oV[1][i]); if(a>pk)pk=a; if(b>pk)pk=b; }
+    const master=S[P_MASTER];
+    this.peakEnv=Math.max(pk,this.peakEnv*this.relK);
+    const thr=0.708; // −3 dBFS
+    const target=this.peakEnv*master>thr? thr/this.peakEnv : master;
+    const g0=this.gain, g1=target<g0? target : g0+(target-g0)*0.02;
+    this.gain=g1;
+    // ---------- outputs ----------
+    const outs=outputs;
+    let opk=0;
+    for(let c=0;c<2;c++){
+      const mx=outs[0]&&outs[0][c], ob=outs[1]&&outs[1][c], os=outs[2]&&outs[2][c], ov=outs[3]&&outs[3][c];
+      const sb=oB[c], ss=oS[c], sv=oV[c];
+      for(let i=0;i<N;i++){
+        const g=target<g0? g1 : g0+(g1-g0)*(i/N);
+        const b=sb[i]*g, s=ss[i]*g, v=sv[i]*g, x=b+s+v;
+        if(mx) mx[i]=x; if(ob) ob[i]=b; if(os) os[i]=s; if(ov) ov[i]=v;
+        sb[i]=b; ss[i]=s; sv[i]=v;
+        const ax=x<0?-x:x; if(ax>opk) opk=ax;
+      }
+    }
+    if(opk>this.peakOut) this.peakOut=opk;
+    // ---------- record tap ----------
+    if(this.rec&&this.recBufs){
+      let p=this.recPos;
+      const R=this.recBufs, n=Math.min(N,this.CH-p);
+      for(let i=0;i<n;i++){
+        const bl=oB[0][i], br=oB[1][i], sl=oS[0][i], sr2=oS[1][i], vl=oV[0][i], vr=oV[1][i];
+        R[0][p+i]=bl+sl+vl; R[1][p+i]=br+sr2+vr; R[2][p+i]=bl; R[3][p+i]=br; R[4][p+i]=sl; R[5][p+i]=sr2; R[6][p+i]=vl; R[7][p+i]=vr;
+      }
+      this.recPos=p+n;
+      if(this.recPos>=this.CH) this.flushRec(false);
+    }
+    // ---------- stats ----------
+    if(!this.offline && ++this.statCount>=Math.round(0.1*sr/N)){
+      this.statCount=0;
+      this.port.postMessage({type:'stats',voices:this.nAct,noise:this.nnAct,stolen:this.stolen,gain:this.gain,master:master,peak:this.peakOut});
+      this.peakOut=0;
+    }
+    return true;
+  }
+}
+registerProcessor('bf-proc',BFProc);
+</script>
+
+<script>
+"use strict";
+/* ======================= ENGINE / PHYSICS ======================= */
+
+/* ---------- CONSTANTS TABLE (SPEC §2.2, §2.5, §2.6) ----------
+   Values marked [tune] are ear-tuned starting points, not measurements.
+   Values marked [stylised] are extrapolations beyond air-in-water physics. */
+const PHYS = {
+  P0: 101325,            // Pa, atmospheric pressure
+  G: 9.81,               // m/s²
+  RHO_W: 1000,           // kg/m³
+  C_MINNAERT: 3.26,      // m/s, f·r for air in water at 1 atm (brief)
+  DAMP_A: 0.13,          // van den Doel 2005: d = 0.13/r + 0.0072 r^-1.5
+  DAMP_B: 0.0072,
+  C_AIR: 343,            // m/s, speed of sound in air (vessel air column)
+  CHIRP_MAX: 2.0,        // chirp clamp, × f0 [tune]
+  ALPHA: 0.35,           // amplitude ∝ (r/1mm)^ALPHA [tune]
+  JIT_F: 0.03, JIT_A: 0.25, // per-bubble randomness ("too clean" risk) [tune]
+  DT: 1/120,             // simulation step, s
+  LEAD: 0.05,            // live scheduling lookahead, s
+  VOICES: 1024, VOICE_SOFT: 600, VOICE_BUDGET: 768,   // fallback starts at 600, full at 768 (75 %)
+  NOISE_SOFT: 150, NOISE_BUDGET: 200,
+  MAX_PARTICLES: 4000,
+  SIM_MAX_DEPTH: 0.6,    // m; simulated motion treats deeper tanks as this deep [stylised time compression]
+};
+
+// Terminal rise velocity of air bubbles in (slightly contaminated) water, r in mm → m/s.
+// Clift-style curve, simplified. Log-interpolated.
+const RISE_TABLE = [[0.05,0.005],[0.1,0.02],[0.25,0.05],[0.5,0.11],[1,0.2],[1.5,0.25],[2.5,0.24],[5,0.25],[10,0.31],[20,0.44]];
+
+const LIQUIDS = {
+  //            ρ kg/m³  μ Pa·s  dampMul riseMul sizeMul dome   layers                          label
+  water: { name:'Water',      rho:1000, mu:0.001,  dampMul:1.0, riseMul:1.0, sizeMul:1.0, dome:0,   sed:0,     hiss:0,    crackle:0,  label:'measured', color:[40,118,170], alpha:0.55 },
+  salt:  { name:'Salt water', rho:1025, mu:0.0011, dampMul:1.0, riseMul:1.0, sizeMul:0.8, dome:0,   sed:0,     hiss:0,    crackle:0,  label:'measured', color:[34,112,140], alpha:0.6 },
+  oil:   { name:'Oil',        rho:900,  mu:0.05,   dampMul:2.5, riseMul:0.7, sizeMul:1.2, dome:0.1, sed:0,     hiss:0,    crackle:0,  label:'stylised', color:[176,140,38], alpha:0.6 },   // [stylised][tune]
+  honey: { name:'Honey',      rho:1420, mu:5,      dampMul:6.0, riseMul:0.05,sizeMul:2.0, dome:0.6, sed:0,     hiss:0,    crackle:0,  label:'stylised', color:[214,140,22], alpha:0.78 },  // [stylised][tune]
+  mud:   { name:'Mud / swamp',rho:1600, mu:2,      dampMul:3.0, riseMul:0.15,sizeMul:2.5, dome:0.8, sed:0.02,  hiss:0,    crackle:0,  label:'stylised', color:[84,66,40],   alpha:0.9 },   // [stylised][tune]
+  lava:  { name:'Lava',       rho:2700, mu:100,    dampMul:4.0, riseMul:0.04,sizeMul:4.0, dome:1.0, sed:0,     hiss:0.012,crackle:9,  label:'stylised', color:[255,96,20],  alpha:0.95 },  // [stylised][tune]
+};
+
+const CONTAINERS = {
+  // rimH, radius in m; viewH = metres of scene height drawn; modes = body resonances Hz [tune]
+  glass: { name:'Glass',         rimH:0.15, radius:0.035, viewH:0.27, widthScale:1.7, widthM:0.07, modes:[1250,2900,5100], bodyGain:0.05, column:1.2 },
+  pot:   { name:'Metal pot',     rimH:0.20, radius:0.11,  viewH:0.36, widthScale:1.0, widthM:0.22, modes:[420,1180,2650],  bodyGain:0.06, column:0.8 },
+  tub:   { name:'Porcelain tub', rimH:0.50, radius:0.70,  viewH:0.85, widthScale:1.0, widthM:1.4,  modes:[180,520,1300],   bodyGain:0.04, column:0.3 },
+  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.95, defDepth:1.5 },
+  ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10 },
+};
+
+const SPACES = { none:{name:'None',mix:0,rt:1,damp:0.3}, room:{name:'Room',mix:0.18,rt:0.55,damp:0.35}, cave:{name:'Cave',mix:0.42,rt:3.2,damp:0.55} }; // [tune]
+
+// Per-source tuning [tune]
+const TUNE = {
+  toolGain:0.32, dripGain:0.30, dripSplash:0.035, dripXi:0.5,
+  rainBubGain:0.4, rainSplash:0.014, rainXi:0.3,
+  faucetBubGain:0.05, faucetXi:0.25, faucetSplash:0.02, faucetStream:0.05,
+  ventGain:0.18, boilCrackGain:0.15, boilRiseGain:0.09, handGain:0.07, gloopGain:0.3, popGain:0.06,
+  formXi:0.1,
+};
+
+// Worklet parameter indices (must match worklet)
+const PARAM = { LISTEN:0, MUFFLE:1, STREAM:2, STREAMF:3, STREAMPAN:4, WASH:5, SED:6, HISS:7, RUMBLE:8, COLF:9, COLG:10,
+  B1:11, B2:12, B3:13, BODYG:14, REVMIX:15, REVRT:16, MASTER:17, STAT0:18, BED:26, BEDF:27, REVDAMP:28 };
+const STAT_FC=[125,250,500,1000,2000,4000,8000,16000];
+
+const CURVE_R = Array.from({length:8},(_,i)=>0.2*Math.pow(50,i/7)); // mm, 0.2 … 10 log-spaced
+
+const DEFAULT_SETTINGS = {
+  liquid:'water', container:'pond', depth:1.5, fill:0.6, listener:-0.45, muffle:0, space:'none',
+  sizeCurve:[1,1,1,1,1,1,1,1],
+  tool:'bubble', bubbleR:2, snap:false,
+  drip:{ size:4, rate:0, x:0.5 },
+  faucet:{ flow:0.45 },
+  rain:{ on:false, rate:400, size:1.4 },
+  boil:{ on:false, heat:0.3 },
+  vent:{ on:false, rate:3, size:8, x:0.5, daughters:true, pulse:false },
+  loop:{ seconds:60, crossfade:2 }, seed:1, master:0.8,
+};
+
+const PRESETS = {
+  'Glass filling':      { liquid:'water', container:'glass', fill:0.06, listener:-0.5, muffle:0, space:'room', tool:'faucet', faucet:{flow:0.45},
+                          rain:{on:false}, boil:{on:false}, vent:{on:false}, drip:{rate:0} },
+  'Swamp (60 s loop)':  { liquid:'mud', container:'pond', depth:1.0, listener:-0.35, muffle:0.15, space:'none', tool:'hand',
+                          vent:{on:true, rate:2.2, size:9, x:0.45, daughters:true, pulse:false}, boil:{on:true, heat:0.12}, rain:{on:false}, drip:{rate:0.25, size:5, x:0.75},
+                          sizeCurve:[0.3,0.5,0.8,1,1,1,1,0.8], loop:{seconds:60, crossfade:2} },
+  'Cave drip':          { liquid:'water', container:'pond', depth:0.8, listener:-0.6, muffle:0, space:'cave', tool:'drip',
+                          drip:{size:5, rate:0.9, x:0.42}, rain:{on:false}, boil:{on:false}, vent:{on:false}, loop:{seconds:30, crossfade:2} },
+  'Rain on a pond':     { liquid:'water', container:'pond', depth:1.5, listener:-0.5, muffle:0, space:'none', tool:'drip',
+                          rain:{on:true, rate:700, size:1.3}, boil:{on:false}, vent:{on:false}, drip:{rate:0}, loop:{seconds:30, crossfade:2} },
+  'Pot to the boil':    { liquid:'water', container:'pot', fill:0.7, listener:-0.5, muffle:0, space:'room', tool:'bubble',
+                          boil:{on:true, heat:0.2}, rain:{on:false}, vent:{on:false}, drip:{rate:0} },
+  'Diver exhale (hydrophone)': { liquid:'salt', container:'ocean', depth:12, listener:0.6, muffle:0, space:'none', tool:'hand',
+                          vent:{on:true, rate:14, size:10, x:0.5, daughters:true, pulse:true}, rain:{on:false}, boil:{on:false}, drip:{rate:0} },
+};
+
+/* ---------- helpers ---------- */
+const clamp=(x,a,b)=>x<a?a:x>b?b:x;
+const smoothstep=(a,b,x)=>{ const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+function deepMerge(dst,src){ for(const k in src){ const v=src[k]; if(v&&typeof v==='object'&&!Array.isArray(v)){ if(!dst[k]||typeof dst[k]!=='object') dst[k]={}; deepMerge(dst[k],v);} else dst[k]=Array.isArray(v)?v.slice():v; } return dst; }
+const clone=o=>JSON.parse(JSON.stringify(o));
+
+/* ---------- physics (pure functions; exposed as BF.physics) ---------- */
+const physics = {
+  pressure(h,liq){ return PHYS.P0 + liq.rho*PHYS.G*Math.max(0,h); },
+  // Minnaert: f0 = 3.26/r · √(P/P0) · √(ρw/ρ)  (r in m, h in m)
+  f0(r,h=0,liq=LIQUIDS.water){ return PHYS.C_MINNAERT/r*Math.sqrt(physics.pressure(h,liq)/PHYS.P0)*Math.sqrt(PHYS.RHO_W/liq.rho); },
+  // van den Doel 2005 damping, s⁻¹
+  decayRate(r,liq=LIQUIDS.water){ return (PHYS.DAMP_A/r + PHYS.DAMP_B*Math.pow(r,-1.5))*liq.dampMul; },
+  waterRise(r){ const mm=r*1e3, T=RISE_TABLE;
+    if(mm<=T[0][0]) return T[0][1]*(mm/T[0][0])*(mm/T[0][0]);
+    for(let i=1;i<T.length;i++) if(mm<=T[i][0]){ const [r0,v0]=T[i-1],[r1,v1]=T[i]; const t=Math.log(mm/r0)/Math.log(r1/r0); return v0*Math.pow(v1/v0,t); }
+    const [rl,vl]=T[T.length-1]; return vl*Math.sqrt(mm/rl); },
+  riseSpeed(r,liq=LIQUIDS.water){ const vw=physics.waterRise(r)*liq.riseMul;
+    if(liq.mu<=0.0015) return vw;
+    const stokes=2*(liq.rho-1.2)*PHYS.G*r*r/(9*liq.mu); return Math.min(vw,stokes); },
+  listenerMix(L){ return smoothstep(-0.08,0.08,L); },
+  listenerGains(L){ const m=physics.listenerMix(L); return { air:Math.cos(m*Math.PI/2), hydro:Math.sin(m*Math.PI/2), m }; },
+  columnF1(cont,fill){ if(cont.open) return 0; const L=cont.rimH*(1-fill); return PHYS.C_AIR/(4*(L+0.6*cont.radius)); },
+};
+
+/* ---------- simulation ---------- */
+const PENTA=[0,2,4,7,9];
+class Sim {
+  constructor(settings, seed, sr, live){
+    this.s=settings; this.sr=sr; this.live=!!live;
+    this.rng=mulberry32((seed|0)||1);
+    this.time=0; this.clockBase=0; this.lead=live?PHYS.LEAD:0;
+    this.ev=[];                       // outgoing events, ST=10 numbers each
+    // particles (SoA)
+    const M=PHYS.MAX_PARTICLES; this.np=0;
+    this.px=new Float32Array(M); this.py=new Float32Array(M); this.pr=new Float32Array(M); this.pt0=new Float64Array(M);
+    this.pd=new Float32Array(M); this.pa=new Float32Array(M); this.pk=new Uint8Array(M); this.pdt=new Float32Array(M);
+    this.pw=new Float32Array(M); this.pl=new Float32Array(M); this.pdome=new Float32Array(M);
+    this.drops=[]; this.ripples=[]; this.spray=[];
+    // budgets: 10 ms buckets × 512
+    this.vb=new Int32Array(512); this.nb=new Int32Array(512); this.vAct=0; this.nAct=0; this.bucket=0;
+    this.statE=new Float64Array(8); this.bedE=0; this.bedF=0; this.paramT=0; this.lastSent={};
+    this.activity=0; this.statFrac=0; this.voicedN=0; this.statN=0; this.rateEMA=0; this.spawnCount=0;
+    this.timers={ drip:0, vent:0, faucetDrip:0, crackle:0 };
+    this.faucet={ active:false, x:0.5, h:0.15, flow:0, latched:false, hover:false };
+    this.hand={ down:false, x:0.5, yf:0, hAbove:0, sub:false, speed:0, sx:0, sy:0, t:0, wasSub:false, moved:false };
+    this.fill=settings.fill; this.lastSpawn=null; this.nextId=1;
+    this.counters={ impacts:0, rain:0, drip:0, vent:0, boilCollapse:0, boilRise:0, faucet:0, hand:0, bursts:0, domes:0 };
+    this.log=null;                     // set to [] to record dome/burst/spawn log (tests)
+    this.radLog=new Float32Array(2000); this.radPos=0; this.radN=0;
+    this.ventPhase=0;
+  }
+  liq(){ return LIQUIDS[this.s.liquid]||LIQUIDS.water; }
+  cont(){ return CONTAINERS[this.s.container]||CONTAINERS.pond; }
+  liquidDepth(){ const c=this.cont(); return c.open? this.s.depth : Math.max(0.002,this.fill*c.rimH); }
+  airTop(){ const c=this.cont(); return c.open? c.airM : c.viewH*(0.94/0.88)-this.fill*c.rimH; }
+  frame(t){ return Math.round((t-this.clockBase+this.lead)*this.sr); }
+  rand(){ return this.rng(); }
+  gauss(){ let u=0,v=0; while(u===0) u=this.rng(); v=this.rng(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }
+  poisson(l){ if(l<=0) return 0; if(l>30) return Math.max(0,Math.round(l+Math.sqrt(l)*this.gauss()));
+    const L=Math.exp(-l); let k=0,p=1; do{ k++; p*=this.rng(); }while(p>L); return k-1; }
+  curveW(rmm){ const c=this.s.sizeCurve; const x=clamp(Math.log(rmm/0.2)/Math.log(50)*7,0,7); const i=Math.min(6,Math.floor(x)), f=x-i; return clamp(c[i]*(1-f)+c[i+1]*f,0,1); }
+  // log-normal radius (mm) reweighted by the size curve via rejection; returns m or 0
+  sampleR(medMM,spread,useCurve=true){
+    for(let k=0;k<8;k++){ const r=medMM*Math.exp(spread*this.gauss()); if(r<0.08||r>40) continue; if(!useCurve||this.rand()<this.curveW(r)) return r*1e-3; }
+    return 0;
+  }
+  // ---------- event emission ----------
+  push(t,kind,a,b,c,d,e,f,g,h){ this.ev.push(this.frame(t),kind,a,b,c,d,e,f,g,h); }
+  param(t,idx,val,imm=0){ if(!imm&&this.lastSent[idx]===val) return; this.lastSent[idx]=val; this.push(t,2,idx,val,imm,0,0,0,0,0); }
+  budgetAdd(arr,t,life){ const b=Math.floor((t+life)/0.01); arr[b&511]++; }
+  advanceBudget(t){ const nb=Math.floor(t/0.01); if(nb-this.bucket>500) this.bucket=nb-500;
+    while(this.bucket<nb){ this.bucket++; const i=this.bucket&511; this.vAct-=this.vb[i]; this.nAct-=this.nb[i]; this.vb[i]=0; this.nb[i]=0; }
+    if(this.vAct<0) this.vAct=0; if(this.nAct<0) this.nAct=0; }
+  /** Bubble voice. r m, h m depth, x 0..1. o: {gain, xi, dampMul, jitter, bus, raw:{f,d}} → {f,d,a,voiced} */
+  bubble(t,r,h,x,o={}){
+    const liq=this.liq();
+    let f=o.f||physics.f0(r,h,liq), d=o.d||physics.decayRate(r,liq)*(o.dampMul||1);
+    const f0clean=f, dclean=d;
+    const jit=o.jitter!==false;
+    if(jit){ f*=1+PHYS.JIT_F*clamp(this.gauss(),-2,2); d*=1+0.1*clamp(this.gauss(),-2,2); }
+    let a=(o.gain||0.1)*Math.pow(r/1e-3,PHYS.ALPHA)*(jit?(1-PHYS.JIT_A+2*PHYS.JIT_A*this.rand()):1);
+    if(o.ampMul) a*=o.ampMul;
+    const xi=o.xi!=null?o.xi:TUNE.formXi;
+    const res={f:f0clean,d:dclean,a,voiced:false,id:this.nextId++};
+    this.spawnCount++;
+    const rmm=r*1e3; this.radLog[this.radPos]=rmm; this.radPos=(this.radPos+1)%this.radLog.length; if(this.radN<this.radLog.length) this.radN++;
+    if(this.log) this.log.push({type:'spawn',t,r,f:f0clean,d:dclean,src:o.src||''});
+    if(f>20000) return res;           // inaudible: visual only
+    const life=Math.min(9.2/d,2.5);
+    let pV=1;
+    if(this.vAct>PHYS.VOICE_SOFT) pV=clamp((PHYS.VOICE_BUDGET-this.vAct)/(PHYS.VOICE_BUDGET-PHYS.VOICE_SOFT),0,1);
+    if(o.force||this.rand()<pV){
+      this.push(t,0,f,d,xi*d,a,x,o.bus||0,PHYS.CHIRP_MAX,0.0003);
+      this.budgetAdd(this.vb,t,life); this.vAct++; res.voiced=true; this.voicedN++;
+    } else {
+      const band=clamp(Math.round(Math.log2(f/125)),0,7);
+      this.statE[band]+=a*a/(8*d); this.statN++;
+    }
+    this.activity+=a*a/(4*d);
+    return res;
+  }
+  noise(t,amp,decay,fc,Q,x,bus=1,atk=0.001){
+    let p=1; if(this.nAct>PHYS.NOISE_SOFT) p=clamp((PHYS.NOISE_BUDGET-this.nAct)/(PHYS.NOISE_BUDGET-PHYS.NOISE_SOFT),0,1);
+    if(bus!==1||this.rand()<p){ this.push(t,1,amp,decay,fc,Q,x,bus,atk,0); this.budgetAdd(this.nb,t,Math.min(9.2/decay,3)); this.nAct++; }
+    else { const e=amp*amp/(4*decay); this.bedE+=e; this.bedF+=e*fc; }
+  }
+  addParticle(x,yf,r,kind,flash){
+    if(this.np>=PHYS.MAX_PARTICLES) return -1;
+    const i=this.np++;
+    this.px[i]=x; this.py[i]=yf; this.pr[i]=r; this.pk[i]=kind; this.pt0[i]=this.time+this.lead;
+    this.pd[i]=flash?Math.min(flash.d,40):30; this.pa[i]=flash&&flash.voiced!==false?1:0.35; this.pdt[i]=0; this.pw[i]=this.rand()*6.28; this.pl[i]=0; this.pdome[i]=0;
+    return i;
+  }
+  removeParticle(i){ const j=--this.np; if(i!==j){ this.px[i]=this.px[j]; this.py[i]=this.py[j]; this.pr[i]=this.pr[j]; this.pk[i]=this.pk[j]; this.pt0[i]=this.pt0[j];
+    this.pd[i]=this.pd[j]; this.pa[i]=this.pa[j]; this.pdt[i]=this.pdt[j]; this.pw[i]=this.pw[j]; this.pl[i]=this.pl[j]; this.pdome[i]=this.pdome[j]; } }
+  ripple(x,amp){ if(this.ripples.length>48) this.ripples.shift(); this.ripples.push({x,t:this.time,amp}); }
+  sprayAt(x,n,v){ for(let k=0;k<n&&this.spray.length<300;k++) this.spray.push({x,h:0.002,vx:(this.rand()-0.5)*v*0.6,vh:v*(0.4+0.6*this.rand()),t:this.time}); }
+  // ---------- impacts ----------
+  impact(t,x,D,v,src){
+    // D drop diameter mm, v impact m/s
+    this.counters.impacts++;
+    const liq=this.liq(), visc=liq.dampMul>1.5;
+    const sp=src==='rain'?TUNE.rainSplash:TUNE.dripSplash;
+    const sAmp=sp*Math.pow(D/2,1.2)*Math.min(v,7)/4*(visc?0.7:1);
+    this.noise(t,sAmp,60+60*this.rand()+(visc?60:0),(visc?1200:2500)+3000*this.rand()*(D<2?1.4:1),0.8,x,1,0.0008);
+    let p, rmed;
+    if(src==='rain'){ // regular entrainment window ≈ 0.8–1.2 mm diameter (Pumphrey)
+      p=0.7*Math.exp(-Math.pow((D-1.0)/0.4,2))+(D>2.2?0.25:0.04); rmed=D>2.2?0.9:0.26;
+    } else { p=0.6*smoothstep(0.6,1.8,v)+0.15; rmed=0.5*D; }
+    if(visc) p*=0.5;
+    if(this.rand()<p){
+      const r=this.sampleR(rmed*liq.sizeMul**0.5,src==='rain'?0.3:0.28);
+      if(r>0){
+        const hd=Math.min(this.liquidDepth()*0.5,0.002+D*1e-3*1.5*this.rand());
+        const res=this.bubble(t,r,hd,x,{gain:src==='rain'?TUNE.rainBubGain:TUNE.dripGain,xi:src==='rain'?TUNE.rainXi:TUNE.dripXi*(0.7+0.6*this.rand()),src});
+        if(src!=='rain'||this.rand()<0.15) this.addParticle(x,hd/this.liquidDepth(),r,1,res);
+      }
+    }
+    if(src!=='rain'||this.rand()<0.08){ this.ripple(x,Math.min(1,D/4)); if(src!=='rain') this.sprayAt(x,3+Math.round(D),v*0.25); }
+  }
+  burst(t,i,gloop){
+    const r=this.pr[i], x=this.px[i], rmm=r*1e3;
+    this.counters.bursts++;
+    if(this.log) this.log.push({type:'burst',t,r,gloop});
+    if(gloop){
+      const f=clamp(600/rmm,40,200)*(0.9+0.2*this.rand());
+      this.noise(t,TUNE.popGain*Math.sqrt(rmm/3),70+40*this.rand(),500+600*this.rand(),0.9,x,1,0.002);
+      this.bubble(t,r,0,x,{f,d:20+15*this.rand(),xi:0.6,gain:TUNE.gloopGain,jitter:false,src:'gloop'});
+      this.ripple(x,Math.min(1.5,rmm/6)); this.sprayAt(x,Math.round(rmm/2),0.6);
+    } else {
+      this.noise(t,TUNE.popGain*Math.min(2,rmm/3),250+200*this.rand(),2500+2500*this.rand(),0.9,x,1,0.0004);
+      if(rmm>4) this.noise(t,TUNE.popGain*0.6*rmm/6,50,900+400*this.rand(),0.7,x,1,0.003);
+      this.ripple(x,Math.min(1,rmm/6)); this.sprayAt(x,Math.round(rmm/1.5),0.9);
+    }
+  }
+  // ---------- sim rise speed (stylised floor for viscous liquids) ----------
+  simRise(r){ const liq=this.liq(); let v=physics.riseSpeed(r,liq);
+    if(liq.riseMul<1) v=Math.max(v,physics.waterRise(r)*(r>=2e-3?0.5:0.25)); return v; }
+  // ---------- tool actions (called by UI or tests) ----------
+  toolBubble(x,yf,rmm){
+    const liq=this.liq(); let r=rmm*1e-3; const h=yf*this.liquidDepth();
+    if(this.s.snap){ const f=physics.f0(r,h,liq); const n=12*Math.log2(f/440); const oct=Math.floor(n/12); let best=1e9,bn=0;
+      for(let o=oct-1;o<=oct+1;o++) for(const p of PENTA){ const c=o*12+p; if(Math.abs(c-n)<Math.abs(best-n)){best=c;} }
+      bn=best; const fs=440*Math.pow(2,bn/12); r=r*f/fs; }
+    const res=this.bubble(this.time,r,h,x,{gain:TUNE.toolGain,jitter:false,xi:0.12,force:true,src:'tool'});
+    this.lastSpawn={r,f0:res.f,d:res.d,h,x,id:res.id};
+    this.addParticle(x,Math.max(0.001,yf),r,1,res);
+    return res.id;
+  }
+  toolDrip(x,hAbove){ const D=this.s.drip.size*(0.9+0.2*this.rand()); this.drops.push({x,h:Math.max(0.005,hAbove),v:0,D,src:'drip'}); }
+  // ---------- main step ----------
+  step(dt){
+    this.time+=dt; const t=this.time, s=this.s, liq=this.liq(), cont=this.cont(), depth=this.liquidDepth();
+    this.advanceBudget(t);
+    const R=()=>this.rand();
+    // --- rain ---
+    if(s.rain.on&&s.rain.rate>0){
+      const n=this.poisson(s.rain.rate*dt);
+      for(let k=0;k<n;k++){
+        const D=clamp(s.rain.size*Math.exp(0.32*this.gauss()),0.3,5);
+        const v=Math.min(9,4.2*Math.sqrt(D));
+        this.counters.rain++; this.impact(t+R()*dt,R(),D,v,'rain');
+      }
+    }
+    // --- drip (auto) ---
+    if(s.drip.rate>0){
+      this.timers.drip-=dt;
+      if(this.timers.drip<=0){
+        const per=1/s.drip.rate; this.timers.drip=per*(0.75+0.5*R());
+        this.drops.push({x:clamp(s.drip.x+(R()-0.5)*0.01,0,1),h:this.airTop()*0.95,v:0,D:s.drip.size*(0.92+0.16*R()),src:'drip'});
+      }
+    }
+    // --- falling drops ---
+    for(let k=this.drops.length-1;k>=0;k--){
+      const d=this.drops[k]; d.v+=PHYS.G*dt; d.h-=d.v*dt;
+      if(d.h<=0){ this.counters.drip++; this.impact(t,d.x,d.D,d.v,'drip'); this.drops.splice(k,1); }
+    }
+    // --- faucet ---
+    const F=this.faucet;
+    if(F.active){
+      const Q=clamp(s.faucet.flow,0,1), H=Math.max(0.005,F.h), v=Math.sqrt(2*PHYS.G*H)+0.4;
+      F.flow=Q;
+      if(Q<0.12){
+        this.timers.faucetDrip-=dt;
+        if(this.timers.faucetDrip<=0){ this.timers.faucetDrip=1/(1+Q/0.12*11)*(0.85+0.3*R());
+          this.drops.push({x:F.x,h:H,v:0.2,D:4.2+0.8*R(),src:'faucet'}); }
+        F.stream=0;
+      } else {
+        F.stream=1;
+        const rate=Math.min(3000,150*Q*v*v), n=this.poisson(rate*dt);
+        const med=liq.sizeMul**0.5*2.2/(0.6+0.5*v);
+        const plunge=0.008+0.03*v*Math.sqrt(Q);
+        for(let k=0;k<n;k++){
+          const r=this.sampleR(med,0.5); if(!r) continue;
+          const hd=Math.min(depth*0.95,plunge*R()*R()+0.002), x=clamp(F.x+(R()-0.5)*0.03*Math.sqrt(Q)/cont.widthM,0,1);
+          const res=this.bubble(t+R()*dt,r,hd,x,{gain:TUNE.faucetBubGain,xi:TUNE.faucetXi*(0.6+0.8*R()),src:'faucet'});
+          this.counters.faucet++;
+          if(R()<0.5) this.addParticle(x,hd/depth,r,1,res);
+        }
+        const ns=this.poisson(30*Q*v*dt);
+        for(let k=0;k<ns;k++) this.noise(t+R()*dt,TUNE.faucetSplash*Math.sqrt(Q)*v*(0.5+R()),80+80*R(),1500+3500*R(),0.8,F.x,1,0.001);
+        if(R()<dt*12) this.ripple(F.x,0.5*Q);
+        if(!cont.open){ const area=Math.PI*cont.radius*cont.radius; this.fill=Math.min(0.97,this.fill+Q*8/60000*dt/(area*cont.rimH)); }
+      }
+    } else F.stream=0;
+    // --- vent ---
+    if(s.vent.on&&s.vent.rate>0){
+      let rate=s.vent.rate;
+      if(s.vent.pulse){ this.ventPhase=(this.ventPhase+dt/4.5)%1; rate*=this.ventPhase<0.45? smoothstep(0,0.08,this.ventPhase)*(1-smoothstep(0.35,0.45,this.ventPhase)) : 0; }
+      this.timers.vent-=dt*rate;
+      while(this.timers.vent<=0){
+        this.timers.vent+=-Math.log(1-R()*0.999);
+        const r=this.sampleR(s.vent.size/2*liq.sizeMul**0.5,0.35);
+        if(!r) continue;
+        const x=clamp(s.vent.x+(R()-0.5)*0.015,0,1);
+        const res=this.bubble(t,r,depth,x,{gain:TUNE.ventGain,xi:0.15,src:'vent'}); this.counters.vent++;
+        this.addParticle(x,0.995,r,1,res);
+        if(s.vent.daughters){ const nd=1+Math.floor(R()*4);
+          for(let k=0;k<nd;k++){ const rd=r*(0.25+0.35*R()); const td=t+0.004+0.02*R(); if(R()>=this.curveW(rd*1e3)) continue;
+            const rs=this.bubble(td,rd,depth*0.99,x,{gain:TUNE.ventGain*0.7,xi:0.2,src:'vent'}); this.addParticle(clamp(x+(R()-0.5)*0.01,0,1),0.985,rd,1,rs); } }
+      }
+    }
+    // --- boil ---
+    if(s.boil.on){
+      const H=s.boil.heat;
+      const rc=600*smoothstep(0.03,0.35,H)*(1-0.75*smoothstep(0.5,0.9,H));
+      const nc=this.poisson(rc*dt);
+      for(let k=0;k<nc;k++){
+        const site=Math.floor(R()*24), x=clamp((site+0.5)/24+(R()-0.5)*0.02,0,1);
+        const r=this.sampleR(0.28,0.45); if(!r) continue;
+        const res=this.bubble(t+R()*dt,r,depth,x,{gain:TUNE.boilCrackGain,dampMul:3,xi:0,src:'boilCollapse'});
+        this.counters.boilCollapse++;
+        if(R()<0.35) this.noise(t+R()*dt,0.006,900,6500,0.8,x,1,0.0002);
+        if(R()<0.3) this.addParticle(x,0.99,r*2,3,res);
+      }
+      const rr=90*smoothstep(0.4,1.0,H), nr=this.poisson(rr*dt);
+      for(let k=0;k<nr;k++){
+        const site=Math.floor(R()*16), x=clamp((site+0.5)/16+(R()-0.5)*0.03,0,1);
+        let r=this.sampleR(3.5*liq.sizeMul**0.5,0.4); if(!r) continue; r=Math.max(r,2.05e-3);
+        const res=this.bubble(t+R()*dt,r,depth,x,{gain:TUNE.boilRiseGain,xi:0.1,src:'boilRise'});
+        this.counters.boilRise++; this.addParticle(x,0.99,r,1,res);
+      }
+      // rolling boil and simmer: statistical layer energy (direct, not budget overflow)
+      const roll=smoothstep(0.7,1.0,H), sim=smoothstep(0.1,0.6,H)*(1-0.5*roll);
+      if(roll>0){ const e=roll*dt*2.5e-4; this.statE[0]+=e*0.6; this.statE[1]+=e; this.statE[2]+=e*0.8; this.statE[3]+=e*0.5; }
+      if(sim>0){ const e=sim*dt*1.2e-4; this.statE[5]+=e; this.statE[6]+=e*1.2; this.statE[7]+=e*0.5; }
+    }
+    // --- lava crackle ---
+    if(liq.crackle>0){ const n=this.poisson(liq.crackle*dt); for(let k=0;k<n;k++) this.noise(t+R()*dt,0.02+0.03*R(),400+500*R(),4500+4500*R(),1.2,R(),1,0.0002); }
+    // --- hand ---
+    const Hd=this.hand;
+    if(Hd.down){
+      if(Hd.sub){
+        const rate=Math.min(900,90*Hd.speed), n=this.poisson(rate*dt);
+        for(let k=0;k<n;k++){ const r=this.sampleR(1.8*liq.sizeMul**0.5,0.6); if(!r) continue;
+          const yf=clamp(Hd.yf+(R()-0.5)*0.04,0.002,1), x=clamp(Hd.x+(R()-0.5)*0.03,0,1);
+          const res=this.bubble(t+R()*dt,r,yf*depth,x,{gain:TUNE.handGain,xi:0.2,src:'hand'}); this.counters.hand++;
+          if(R()<0.6) this.addParticle(x,yf,r,1,res); }
+        if(Hd.speed>0.05&&R()<dt*8*Hd.speed) this.ripple(Hd.x,0.3);
+      }
+      if(Hd.sub!==Hd.wasSub&&Hd.moved){ // crossing the surface
+        const sp=Math.min(4,Hd.speed+0.3);
+        this.noise(t,0.05*sp,25+10*R(),900+800*R(),0.6,Hd.x,1,0.004);
+        this.noise(t,0.03*sp,60,3000+2000*R(),0.8,Hd.x,1,0.001);
+        const nb=Math.round(8+14*sp);
+        for(let k=0;k<nb;k++){ const r=this.sampleR(2.2*liq.sizeMul**0.5,0.6); if(!r) continue; const yf=Math.min(1,0.01+0.08*R()); const x=clamp(Hd.x+(R()-0.5)*0.06,0,1);
+          const res=this.bubble(t+R()*0.08,r,yf*depth,x,{gain:TUNE.handGain*1.3,xi:0.3,src:'hand'}); this.addParticle(x,yf,r,1,res); }
+        this.ripple(Hd.x,1.2); this.sprayAt(Hd.x,10,1.5*sp);
+      }
+      Hd.wasSub=Hd.sub;
+      Hd.speed*=Math.exp(-dt*6);
+    } else Hd.wasSub=Hd.sub;
+    // --- particles ---
+    const md=Math.min(depth,PHYS.SIM_MAX_DEPTH);
+    for(let i=this.np-1;i>=0;i--){
+      const k=this.pk[i]; this.pl[i]+=dt;
+      if(k===3){ if(this.pl[i]>0.08) this.removeParticle(i); continue; }
+      if(k===2){ // dome at surface
+        this.pdt[i]-=dt; this.pdome[i]=Math.min(1,this.pdome[i]+dt*2);
+        if(this.pdt[i]<=0){ this.burst(t,i,true); this.removeParticle(i); }
+        continue;
+      }
+      const r=this.pr[i];
+      this.py[i]-=this.simRise(r)/md*dt;
+      this.pw[i]+=dt*(8+4/(r*1e3+0.3));
+      if(this.pl[i]>25){ this.removeParticle(i); continue; }
+      if(this.py[i]<=0){
+        this.py[i]=0;
+        if(liq.dome>0&&r>3e-3){ this.pk[i]=2; this.pdt[i]=Math.max(0.2,(0.2+1.3*R())*liq.dome); this.counters.domes++; if(this.log) this.log.push({type:'dome',t,r}); }
+        else { if(r>2e-3) this.burst(t,i,false); this.removeParticle(i); }
+      }
+    }
+    // --- spray & ripples (visual) ---
+    for(let k=this.spray.length-1;k>=0;k--){ const p=this.spray[k]; p.vh-=PHYS.G*dt; p.h+=p.vh*dt; p.x+=p.vx*dt/cont.widthM; if(p.h<0) this.spray.splice(k,1); }
+    while(this.ripples.length&&t-this.ripples[0].t>2.5) this.ripples.shift();
+    // --- continuous params at ~30 Hz ---
+    this.paramT-=dt;
+    if(this.paramT<=0){
+      const win=1/30; this.paramT+=win;
+      let tot=0;
+      for(let b=0;b<8;b++){ const p=this.statE[b]/win; tot+=p; this.param(t,PARAM.STAT0+b,Math.round(p*1e9)/1e9); this.statE[b]=0; }
+      const bedP=this.bedE/win; this.param(t,PARAM.BED,Math.round(Math.sqrt(bedP)*1e5)/1e5);
+      if(this.bedE>0) this.param(t,PARAM.BEDF,Math.round(this.bedF/this.bedE)); this.bedE=0; this.bedF=0;
+      const act=this.activity/win; this.activity=0;
+      this.actEMA=(this.actEMA||0)*0.9+act*0.1;
+      this.param(t,PARAM.RUMBLE,Math.round((0.006+Math.min(0.12,Math.sqrt(this.actEMA)*0.5))*1e4)/1e4);
+      const Q=F.stream?clamp(s.faucet.flow,0,1):0, v=Math.sqrt(2*PHYS.G*Math.max(0.005,F.h))+0.4;
+      this.param(t,PARAM.STREAM,Math.round(TUNE.faucetStream*Q*Math.min(v,4)*1e4)/1e4);
+      if(Q>0){ this.param(t,PARAM.STREAMF,Math.round(700+650*v)); this.param(t,PARAM.STREAMPAN,Math.round(F.x*100)/100); }
+      this.param(t,PARAM.WASH,Hd.down&&Hd.sub?Math.round(0.035*Math.min(Hd.speed,3)*1e4)/1e4:0);
+      if(!cont.open) this.param(t,PARAM.COLF,Math.round(physics.columnF1(cont,this.fill)*10)/10);
+      const frac=this.voicedN+this.statN>0? this.statN/(this.voicedN+this.statN) : 0;
+      this.statFrac=this.statFrac*0.8+frac*0.2; this.rateEMA=this.rateEMA*0.85+(this.voicedN+this.statN)/win*0.15; this.voicedN=0; this.statN=0;
+    }
+  }
+  /** Static parameters from settings (listener, vessel, space, liquid layers). */
+  emitStatic(t,imm=0){
+    const s=this.s, liq=this.liq(), c=this.cont(), sp=SPACES[s.space]||SPACES.none;
+    this.param(t,PARAM.LISTEN,physics.listenerMix(s.listener),imm);
+    this.param(t,PARAM.MUFFLE,s.muffle,imm);
+    this.param(t,PARAM.SED,liq.sed,imm); this.param(t,PARAM.HISS,liq.hiss,imm);
+    const modes=c.modes||[1000,2000,3000];
+    this.param(t,PARAM.B1,modes[0],1); this.param(t,PARAM.B2,modes[1],1); this.param(t,PARAM.B3,modes[2],1);
+    this.param(t,PARAM.BODYG,c.open?0:c.bodyGain,imm);
+    this.param(t,PARAM.COLG,c.open?0:c.column,imm);
+    if(!c.open) this.param(t,PARAM.COLF,physics.columnF1(c,this.fill),1);
+    this.param(t,PARAM.REVMIX,sp.mix,imm); this.param(t,PARAM.REVRT,sp.rt,imm); this.param(t,PARAM.REVDAMP,sp.damp,imm);
+    this.param(t,PARAM.MASTER,s.master,imm);
+  }
+  takeEvents(){ const a=Float64Array.from(this.ev); this.ev.length=0; return a; }
+}
+</script>
+
+<script>
+"use strict";
+/* ======================= AUDIO (live context) ======================= */
+// Worklet module URL. Blob URLs fail at the opaque origin of file:// pages ("blob:null/…"),
+// so fall back to a data: URL there. Both are built from the in-page source; no network.
+let _workletURLs=null;
+function workletURLs(){ if(!_workletURLs){ const src=document.getElementById('worklet-src').textContent;
+  const data='data:application/javascript;base64,'+btoa(unescape(encodeURIComponent(src)));
+  const blob=URL.createObjectURL(new Blob([src],{type:'application/javascript'}));
+  _workletURLs=location.protocol==='file:'?[data,blob]:[blob,data]; } return _workletURLs; }
+async function addWorklet(ctx){ let err; for(const u of workletURLs()){ try{ await ctx.audioWorklet.addModule(u); return; }catch(e){ err=e; } } throw err; }
+
+let S=clone(DEFAULT_SETTINGS);
+let sim=new Sim(S,S.seed,48000,true);
+const perf0=performance.now();
+
+const Audio={
+  ctx:null,node:null,analyser:null,ready:false,starting:null,stats:{voices:0,noise:0,gain:1,master:0.8,peak:0},rec:null,
+  async init(){
+    if(this.ready||this.starting) return this.starting;
+    this.starting=(async()=>{
+      const ctx=new AudioContext({latencyHint:'interactive'});
+      this.ctx=ctx;
+      if(ctx.state!=='running'){ try{ await ctx.resume(); }catch(e){} }
+      await addWorklet(ctx);
+      const node=new AudioWorkletNode(ctx,'bf-proc',{numberOfInputs:0,numberOfOutputs:4,outputChannelCount:[2,2,2,2],processorOptions:{seed:S.seed}});
+      const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0; an.minDecibels=-120; an.maxDecibels=-10;
+      node.connect(an,0); an.connect(ctx.destination);
+      node.port.onmessage=e=>this.onMsg(e.data);
+      this.node=node; this.analyser=an; this.specData=new Float32Array(an.frequencyBinCount);
+      sim.sr=ctx.sampleRate; sim.clockBase=sim.time-ctx.currentTime; sim.ev.length=0; sim.lastSent={};
+      sim.emitStatic(sim.time,1);
+      this.ready=true;
+      document.getElementById('unlock').classList.add('hidden');
+    })();
+    this.starting.catch(()=>{ this.starting=null; });
+    return this.starting;
+  },
+  onMsg(m){
+    if(m.type==='stats') this.stats=m;
+    else if(m.type==='chunk'&&this.rec){ this.rec.chunks.push(m.data); this.rec.frames+=m.frames; if(m.final) finishRecording(); }
+  },
+  flush(){ if(!this.ready){ sim.ev.length=0; return; } if(sim.ev.length){ const a=sim.takeEvents(); this.node.port.postMessage({type:'ev',data:a},[a.buffer]); } },
+};
+
+/* ======================= RENDERER ======================= */
+const tank=document.getElementById('tank'), tctx=tank.getContext('2d');
+const specC=document.getElementById('spec'), sctx=specC.getContext('2d');
+const curveC=document.getElementById('curve'), cctx=curveC.getContext('2d');
+let DPR=window.devicePixelRatio||1;
+function fitCanvas(c,ctx){ const r=c.getBoundingClientRect(); const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
+  if(c.width!==w||c.height!==h){ c.width=w; c.height=h; } ctx.setTransform(DPR,0,0,DPR,0,0); return {W:r.width,H:r.height}; }
+
+function computeGeom(W,H){
+  const c=sim.cont(), g={W,H,open:!!c.open,c};
+  if(c.open){ g.surf=H*c.surf; g.bottom=H*c.bottom; g.x0=c===CONTAINERS.pond?W*0.05:0; g.x1=c===CONTAINERS.pond?W*0.95:W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
+  else { const pad=H*0.06; g.pxPerM=(H-2*pad)/c.viewH; let w=2*c.radius*g.pxPerM*c.widthScale; w=Math.min(w,W*0.9);
+    g.x0=(W-w)/2; g.x1=g.x0+w; g.bottom=H-pad; g.rim=g.bottom-c.rimH*g.pxPerM; g.surf=g.bottom-sim.fill*c.rimH*g.pxPerM; g.airPxPerM=g.pxPerM; }
+  g.toX=x=>g.x0+x*(g.x1-g.x0);
+  g.toY=yf=>g.surf+yf*(g.bottom-g.surf);
+  g.airY=h=>g.surf-h*g.airPxPerM;
+  g.rpx=r=>c.open? clamp(r*1e3*1.8,0.8,40) : clamp(r*g.pxPerM,0.8,40);
+  g.toSim=(px,py)=>{ const x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
+    return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
+  g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*(g.surf-16) : g.surf+L*(g.bottom-g.surf-12); };
+  g.micX=()=>g.open? W-34 : Math.min(W-30,g.x1+34);
+  return g;
+}
+let G=null, pointer={x:-1,y:-1,in:false};
+
+function surfaceAt(px,g,t){
+  let y=0; for(const r of sim.ripples){ const age=t-r.t; if(age<0) continue; const rx=g.toX(r.x); const d=Math.abs(px-rx); const front=age*140;
+    if(d>front+30) continue; y+=r.amp*4*Math.exp(-age*2.2)*Math.exp(-Math.max(0,d-front)*0.08)*Math.sin(d*0.12-age*18)*Math.exp(-d*0.004); }
+  return clamp(y,-10,10);
+}
+function liquidRGBA(a,dk=0){ const c=sim.liq().color; return `rgba(${Math.round(c[0]*(1-dk))},${Math.round(c[1]*(1-dk))},${Math.round(c[2]*(1-dk))},${a})`; }
+
+function drawTank(){
+  const {W,H}=fitCanvas(tank,tctx); const g=G=computeGeom(W,H), ctx=tctx, t=sim.time, liq=sim.liq(), c=g.c;
+  // background
+  const bg=ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0e1c26'); bg.addColorStop(1,'#08111a'); ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  if(S.space==='cave'){ ctx.fillStyle='rgba(30,26,22,0.55)'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=W;x+=W/14) ctx.lineTo(x,22+14*Math.sin(x*0.05)+10*Math.sin(x*0.13)); ctx.lineTo(W,0); ctx.fill(); }
+  // rain streaks
+  if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.28)'; ctx.lineWidth=1; ctx.beginPath(); const n=Math.min(140,S.rain.rate/6);
+    for(let i=0;i<n;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1,y+9); } ctx.stroke(); }
+  // liquid body with surface
+  const step=4, pts=[];
+  for(let x=g.x0;x<=g.x1+0.1;x+=step) pts.push([x,g.surf+surfaceAt(x,g,t)]);
+  const lg=ctx.createLinearGradient(0,g.surf,0,g.bottom); lg.addColorStop(0,liquidRGBA(liq.alpha*0.8)); lg.addColorStop(1,liquidRGBA(Math.min(1,liq.alpha+0.25),0.55));
+  ctx.fillStyle=lg; ctx.beginPath(); ctx.moveTo(g.x0,g.bottom); for(const p of pts) ctx.lineTo(p[0],p[1]); ctx.lineTo(g.x1,g.bottom); ctx.closePath(); ctx.fill();
+  if(sim.s.liquid==='lava'){ const gl=ctx.createLinearGradient(0,g.surf-30,0,g.surf+40); gl.addColorStop(0,'rgba(255,120,30,0)'); gl.addColorStop(0.45,'rgba(255,150,40,0.35)'); gl.addColorStop(1,'rgba(255,60,0,0)'); ctx.fillStyle=gl; ctx.fillRect(g.x0,g.surf-30,g.x1-g.x0,70); }
+  ctx.strokeStyle=sim.s.liquid==='lava'?'rgba(255,200,90,0.9)':'rgba(190,230,250,0.75)'; ctx.lineWidth=1.4; ctx.beginPath(); pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])); ctx.stroke();
+  // container
+  if(c.open){
+    if(c===CONTAINERS.pond){ ctx.fillStyle='#1d2a22'; ctx.beginPath(); ctx.moveTo(0,g.surf-8); ctx.lineTo(g.x0+8,g.surf-4); ctx.quadraticCurveTo(g.x0+30,g.bottom,W*0.3,g.bottom); ctx.lineTo(W*0.7,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-4); ctx.lineTo(W,g.surf-8); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+      ctx.fillStyle='rgba(120,100,70,0.25)'; for(let i=0;i<40;i++){ const x=W*0.3+((i*97)%100)/100*W*0.4; ctx.fillRect(x,g.bottom-2-(i%3),3,2); } }
+    else { ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.fillRect(0,g.bottom-6,W,6); }
+  } else {
+    const x0=g.x0,x1=g.x1,top=g.rim,bot=g.bottom;
+    if(c===CONTAINERS.glass){ ctx.strokeStyle='rgba(200,225,240,0.75)'; ctx.lineWidth=2.5; ctx.beginPath(); ctx.moveTo(x0-3,top); ctx.lineTo(x0,bot); ctx.lineTo(x1,bot); ctx.lineTo(x1+3,top); ctx.stroke();
+      ctx.fillStyle='rgba(200,225,240,0.25)'; ctx.fillRect(x0,bot,x1-x0,7); ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.fillRect(x0+6,top+6,5,bot-top-12); }
+    else if(c===CONTAINERS.pot){ ctx.strokeStyle='#8d9aa4'; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(x0,top); ctx.lineTo(x0,bot); ctx.lineTo(x1,bot); ctx.lineTo(x1,top); ctx.stroke();
+      ctx.lineWidth=4; ctx.beginPath(); ctx.moveTo(x0-2,top+14); ctx.lineTo(x0-26,top+14); ctx.moveTo(x1+2,top+14); ctx.lineTo(x1+26,top+14); ctx.stroke();
+      if(S.boil.on){ for(let i=0;i<9;i++){ const x=x0+(i+0.5)*(x1-x0)/9; const fl=6+S.boil.heat*14*(0.7+0.3*Math.sin(t*13+i*2)); ctx.fillStyle=`rgba(255,${120+Math.round(60*Math.sin(t*7+i))},40,${0.3+0.6*S.boil.heat})`; ctx.beginPath(); ctx.moveTo(x-6,bot+18); ctx.quadraticCurveTo(x,bot+18-fl*2,x+6,bot+18); ctx.fill(); } } }
+    else { ctx.strokeStyle='#d9dde0'; ctx.lineWidth=6; ctx.beginPath(); ctx.moveTo(x0,top); ctx.lineTo(x0,bot-30); ctx.quadraticCurveTo(x0,bot,x0+40,bot); ctx.lineTo(x1-40,bot); ctx.quadraticCurveTo(x1,bot,x1,bot-30); ctx.lineTo(x1,top); ctx.stroke(); }
+  }
+  if(g.open&&S.boil.on){ ctx.fillStyle=`rgba(255,140,50,${0.15+0.5*S.boil.heat})`; ctx.fillRect(g.x0,g.bottom-3,g.x1-g.x0,3); }
+  // vent nozzle
+  if(S.vent.on){ const vx=g.toX(S.vent.x); ctx.fillStyle='#55616b'; ctx.fillRect(vx-6,g.bottom-6,12,6); }
+  // bubbles
+  const now=t;
+  ctx.lineWidth=1;
+  for(let i=0;i<sim.np;i++){
+    const k=sim.pk[i], r=sim.pr[i], rp=g.rpx(r);
+    let x=g.toX(sim.px[i]), y=g.toY(sim.py[i]);
+    if(k===1) x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
+    const age=now-sim.pt0[i]; const fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
+    if(k===2){ const cr=rp*(1+0.8*sim.pdome[i]); ctx.fillStyle=liquidRGBA(0.9,-0.2); ctx.strokeStyle='rgba(220,235,245,0.7)'; ctx.beginPath(); ctx.arc(x,g.surf,cr,Math.PI,0); ctx.fill(); ctx.stroke(); continue; }
+    if(k===3){ ctx.fillStyle=`rgba(255,240,200,${Math.max(0,1-sim.pl[i]/0.08)})`; ctx.fillRect(x-1,y-1,2,2); continue; }
+    if(fl>0.03){ ctx.fillStyle=`rgba(120,220,255,${Math.min(0.85,fl)})`; ctx.beginPath(); ctx.arc(x,y,rp+2+4*fl,0,6.283); ctx.fill(); }
+    if(rp<1.6){ ctx.fillStyle='rgba(225,242,252,0.75)'; ctx.fillRect(x-rp,y-rp,rp*2,rp*2); }
+    else { ctx.strokeStyle='rgba(225,242,252,0.8)'; ctx.fillStyle='rgba(225,242,252,0.10)'; ctx.beginPath(); ctx.arc(x,y,rp,0,6.283); ctx.fill(); ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,0.7)'; ctx.fillRect(x-rp*0.45,y-rp*0.55,Math.max(1,rp*0.25),Math.max(1,rp*0.25)); }
+  }
+  // drops & spray
+  ctx.fillStyle='rgba(200,235,255,0.9)';
+  for(const d of sim.drops){ const x=g.toX(d.x), y=g.airY(d.h), rr=clamp(d.D*0.5*(g.open?1.4:g.pxPerM/1000),1.5,6);
+    ctx.beginPath(); ctx.moveTo(x,y-rr*2.2); ctx.quadraticCurveTo(x+rr,y-rr*0.3,x,y+rr); ctx.quadraticCurveTo(x-rr,y-rr*0.3,x,y-rr*2.2); ctx.fill(); }
+  ctx.fillStyle='rgba(200,235,255,0.7)';
+  for(const p of sim.spray){ ctx.fillRect(g.toX(p.x)-1,g.airY(p.h)-1,2,2); }
+  // faucet
+  const F=sim.faucet;
+  if(S.tool==='faucet'&&(pointer.in||F.latched||F.active)){
+    const nx=g.toX(F.x), ny=g.airY(F.h);
+    ctx.fillStyle='#7f8f9a'; ctx.fillRect(nx-5,0,10,Math.max(0,ny-10)); ctx.fillStyle='#a8b6bf'; ctx.fillRect(nx-9,ny-12,18,12);
+    if(F.active&&F.stream){ const w=2+5*Math.sqrt(S.faucet.flow); const sg=ctx.createLinearGradient(0,ny,0,g.surf); sg.addColorStop(0,'rgba(200,235,255,0.85)'); sg.addColorStop(1,'rgba(200,235,255,0.55)');
+      ctx.fillStyle=sg; ctx.beginPath(); ctx.moveTo(nx-w/2,ny); ctx.lineTo(nx+w/2,ny);
+      for(let y=ny;y<=g.surf;y+=6){ ctx.lineTo(nx+w/2*(1-0.25*(y-ny)/Math.max(1,g.surf-ny))+Math.sin(y*0.3+t*40)*0.6,y); }
+      for(let y=g.surf;y>=ny;y-=6){ ctx.lineTo(nx-w/2*(1-0.25*(y-ny)/Math.max(1,g.surf-ny))+Math.sin(y*0.3+t*40+1)*0.6,y); } ctx.fill(); }
+    if(F.latched){ ctx.fillStyle='#ff9a3c'; ctx.font='10px ui-monospace,monospace'; ctx.fillText('LATCHED',nx+12,ny-2); }
+  }
+  // hand
+  if(S.tool==='hand'&&pointer.in){ ctx.strokeStyle=sim.hand.down?'rgba(255,190,120,0.9)':'rgba(255,190,120,0.45)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(pointer.x,pointer.y,12,0,6.283); ctx.stroke(); }
+  // depth scale
+  ctx.fillStyle='rgba(160,190,205,0.6)'; ctx.font='10px ui-monospace,monospace'; ctx.lineWidth=1; ctx.strokeStyle='rgba(160,190,205,0.35)';
+  const dep=sim.liquidDepth(); const sx=g.open?8:Math.max(8,g.x0-46);
+  for(let i=0;i<=4;i++){ const y=g.toY(i/4); ctx.beginPath(); ctx.moveTo(sx,y); ctx.lineTo(sx+6,y); ctx.stroke(); const d=dep*i/4; ctx.fillText(d<1?(d*100).toFixed(d<0.1?1:0)+' cm':d.toFixed(1)+' m',sx+9,y+3); }
+  // mic marker
+  const mx=g.micX(), my=g.micY(), gains=physics.listenerGains(S.listener);
+  ctx.strokeStyle=micDrag?'#fff':'#2b9fd0'; ctx.fillStyle='#15232d'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(mx,Math.min(48,my-9)); ctx.lineTo(mx,my-9); ctx.stroke();
+  if(gains.m<0.5){ ctx.beginPath(); ctx.ellipse(mx,my,5,9,0,0,6.283); ctx.fill(); ctx.stroke(); }
+  else { ctx.beginPath(); ctx.rect(mx-5,my-9,10,18); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(mx,my+9,5,0,Math.PI); ctx.stroke(); }
+  ctx.fillStyle='#8fd3f0'; ctx.font='10px ui-monospace,monospace'; ctx.textAlign='right'; ctx.fillText(gains.m<0.5?'AIR MIC':'HYDROPHONE',mx-10,my+3); ctx.textAlign='left';
+  // first-run hint
+  if(sim.counters.impacts+sim.spawnCount===0){ ctx.fillStyle='rgba(216,230,238,0.55)'; ctx.font='13px system-ui,sans-serif'; ctx.textAlign='center';
+    ctx.fillText('Click in the water to make a bubble · pick a tool or a preset to pour, drip, boil and bubble',W/2,g.open?g.surf-40:28); ctx.textAlign='left'; }
+}
+
+/* ---------- spectrogram ---------- */
+function specColor(v){ // v 0..1 → dark → blue → cyan → white
+  const s=[[8,16,22],[16,52,92],[43,159,208],[150,230,255],[255,255,255]]; const x=clamp(v,0,1)*4, i=Math.min(3,Math.floor(x)), f=x-i;
+  return [s[i][0]+(s[i+1][0]-s[i][0])*f, s[i][1]+(s[i+1][1]-s[i][1])*f, s[i][2]+(s[i+1][2]-s[i][2])*f]; }
+let specImg=null;
+function drawSpec(){
+  const r=specC.getBoundingClientRect(); const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
+  if(specC.width!==w||specC.height!==h){ specC.width=w; specC.height=h; sctx.fillStyle='#081016'; sctx.fillRect(0,0,w,h); specImg=null; }
+  sctx.setTransform(1,0,0,1,0,0);
+  const col=Math.max(1,Math.round(2*DPR));
+  sctx.drawImage(specC,-col,0);
+  if(!specImg||specImg.height!==h) specImg=sctx.createImageData(col,h);
+  const d=specImg.data;
+  if(Audio.ready){
+    Audio.analyser.getFloatFrequencyData(Audio.specData);
+    const data=Audio.specData, nb=data.length, ny=Audio.ctx.sampleRate/2;
+    for(let y=0;y<h;y++){
+      const f=50*Math.pow(16000/50,1-y/h), bi=f/ny*nb, i=Math.floor(bi), fr=bi-i;
+      const db=i+1<nb? data[i]*(1-fr)+data[i+1]*fr : -140;
+      const c=specColor(Math.pow(clamp((db+105)/70,0,1),1.35));
+      for(let x=0;x<col;x++){ const o=(y*col+x)*4; d[o]=c[0]; d[o+1]=c[1]; d[o+2]=c[2]; d[o+3]=255; }
+    }
+  } else { for(let o=0;o<d.length;o+=4){ d[o]=8; d[o+1]=16; d[o+2]=22; d[o+3]=255; } }
+  sctx.putImageData(specImg,w-col,0);
+}
+(function specLabels(){ const wrap=document.getElementById('specWrap');
+  for(const f of [100,300,1000,3000,10000]){ const el=document.createElement('span'); const y=1-Math.log(f/50)/Math.log(16000/50);
+    el.textContent=f>=1000?(f/1000)+' kHz':f+' Hz'; el.style.cssText=`position:absolute;left:6px;top:calc(${(y*100).toFixed(2)}% - 7px);font:10px ui-monospace,monospace;color:rgba(160,200,220,.6);pointer-events:none`; wrap.appendChild(el); }
+  const t=document.createElement('span'); t.textContent='SPECTROGRAM · mix · bubbles show as rising chirps'; t.style.cssText='position:absolute;right:8px;top:4px;font:10px ui-monospace,monospace;letter-spacing:.08em;color:rgba(160,200,220,.55);pointer-events:none'; wrap.appendChild(t); })();
+
+/* ---------- size-curve editor ---------- */
+function drawCurve(){
+  const {W,H}=fitCanvas(curveC,cctx), ctx=cctx;
+  ctx.fillStyle='#0c1820'; ctx.fillRect(0,0,W,H);
+  const pad=8, iw=W-2*pad, ih=H-22;
+  // histogram of recent spawned radii
+  const bins=new Float32Array(32); const n=sim.radN;
+  for(let i=0;i<n;i++){ const r=sim.radLog[i]; const x=Math.log(r/0.2)/Math.log(50); if(x<0||x>=1) continue; bins[Math.floor(x*32)]++; }
+  let mx=0; for(const b of bins) mx=Math.max(mx,b);
+  ctx.fillStyle='rgba(43,159,208,0.28)';
+  if(mx>0) for(let i=0;i<32;i++){ const h=bins[i]/mx*ih; ctx.fillRect(pad+i*iw/32+1,pad+ih-h,iw/32-2,h); }
+  ctx.strokeStyle='#24384a'; ctx.lineWidth=1; ctx.beginPath(); for(const r of [0.5,1,2,5]){ const x=pad+Math.log(r/0.2)/Math.log(50)*iw; ctx.moveTo(x,pad); ctx.lineTo(x,pad+ih); } ctx.stroke();
+  ctx.strokeStyle='#5fc4ee'; ctx.lineWidth=2; ctx.beginPath();
+  S.sizeCurve.forEach((v,i)=>{ const x=pad+i/7*iw, y=pad+(1-v)*ih; i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke();
+  ctx.fillStyle='#d8e6ee'; S.sizeCurve.forEach((v,i)=>{ ctx.beginPath(); ctx.arc(pad+i/7*iw,pad+(1-v)*ih,4,0,6.283); ctx.fill(); });
+  ctx.fillStyle='#7f98a8'; ctx.font='10px ui-monospace,monospace';
+  ctx.fillText('0.2 mm',pad,H-4); ctx.textAlign='center'; ctx.fillText('1 mm',pad+Math.log(5)/Math.log(50)*iw,H-4); ctx.textAlign='right'; ctx.fillText('10 mm',W-pad,H-4); ctx.textAlign='left';
+}
+let curveDrag=-1;
+function curveFromEvent(e){ const r=curveC.getBoundingClientRect(), pad=8, iw=r.width-2*pad, ih=r.height-22;
+  return { i:clamp(Math.round((e.clientX-r.left-pad)/iw*7),0,7), v:clamp(1-(e.clientY-r.top-pad)/ih,0,1) }; }
+curveC.addEventListener('pointerdown',e=>{ const p=curveFromEvent(e); curveDrag=p.i; S.sizeCurve[p.i]=p.v; curveC.setPointerCapture(e.pointerId); });
+curveC.addEventListener('pointermove',e=>{ if(curveDrag<0) return; const p=curveFromEvent(e); S.sizeCurve[p.i]=p.v; if(p.i!==curveDrag){ curveDrag=p.i; } });
+curveC.addEventListener('pointerup',()=>curveDrag=-1);
+curveC.addEventListener('dblclick',()=>{ S.sizeCurve=[1,1,1,1,1,1,1,1]; });
+
+/* ======================= UI ======================= */
+const $=id=>document.getElementById(id);
+const getK=(k)=>k.split('.').reduce((o,p)=>o[p],S);
+const setK=(k,v)=>{ const p=k.split('.'); let o=S; for(let i=0;i<p.length-1;i++) o=o[p[i]]; o[p[p.length-1]]=v; };
+const controls=[];
+function changed(){ sim.emitStatic(sim.time); }
+function el(tag,cls,html){ const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; }
+function slider(parent,o){
+  const w=el('div','ctl'), row=el('div','row'), lab=el('label',null,o.label), val=el('span','val'), inp=el('input');
+  inp.type='range'; inp.min=0; inp.max=1000; inp.step=1; row.append(lab,val); w.append(row,inp); parent.appendChild(w);
+  const toV=p=>{ let v=o.log? o.min*Math.pow(o.max/o.min,p/1000) : o.min+(o.max-o.min)*p/1000; if(o.step) v=Math.round(v/o.step)*o.step; return v; };
+  const toP=v=>o.log? Math.log(v/o.min)/Math.log(o.max/o.min)*1000 : (v-o.min)/(o.max-o.min)*1000;
+  const show=v=>{ val.textContent=o.fmt?o.fmt(v):String(v); };
+  inp.addEventListener('input',()=>{ const v=toV(+inp.value); setK(o.key,v); show(v); o.on&&o.on(v); changed(); });
+  const c={ sync(){ const v=getK(o.key); inp.value=toP(v); show(v); if(o.disabled) inp.disabled=o.disabled(); }, show, inp };
+  controls.push(c); c.sync(); return c;
+}
+function toggle(parent,o){
+  const l=el('label','chk'), sw=el('span','sw'), inp=el('input'); inp.type='checkbox'; sw.append(inp,el('span')); l.append(sw,document.createTextNode(o.label)); parent.appendChild(l);
+  inp.addEventListener('change',()=>{ setK(o.key,inp.checked); o.on&&o.on(inp.checked); changed(); });
+  const c={ sync(){ inp.checked=!!getK(o.key); }, inp }; controls.push(c); c.sync(); return c;
+}
+function header(parent,title,key){
+  const h=el('h3',null,''); h.append(document.createTextNode(title),el('span','grow'));
+  if(key){ const sw=el('label','sw'), inp=el('input'); inp.type='checkbox'; sw.append(inp,el('span')); h.appendChild(sw);
+    inp.addEventListener('change',()=>{ setK(key,inp.checked); changed(); }); controls.push({sync(){ inp.checked=!!getK(key); }}); inp.checked=!!getK(key); }
+  parent.appendChild(h); return h;
+}
+function select(parent,o){
+  const w=el('div','ctl'), row=el('div','row'), lab=el('label',null,o.label), extra=el('span','val'), s=el('select');
+  for(const [v,t] of o.options) { const op=el('option',null,t); op.value=v; s.appendChild(op); }
+  row.append(lab,extra); w.append(row,s); parent.appendChild(w);
+  s.addEventListener('change',()=>{ setK(o.key,s.value); o.on&&o.on(s.value); changed(); syncUI(); });
+  const c={ sync(){ s.value=getK(o.key); if(o.extra) extra.innerHTML=o.extra(); }, s }; controls.push(c); c.sync(); return c;
+}
+const fmtHz=f=>f>=1000?(f/1000).toFixed(2)+' kHz':Math.round(f)+' Hz';
+const hint=(p,t)=>{ const h=el('div','hint',t); p.appendChild(h); return h; };
+
+// tools
+const toolBtns=[...document.querySelectorAll('#tools button')];
+function setTool(t){ S.tool=t; toolBtns.forEach(b=>b.classList.toggle('on',b.dataset.tool===t)); document.querySelectorAll('.tsec').forEach(s=>s.classList.toggle('show',s.dataset.for===t));
+  if(t!=='faucet'){ sim.faucet.active=false; sim.faucet.latched=false; } }
+toolBtns.forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
+document.querySelector('#tools').parentElement.querySelectorAll('.tsec').forEach(s=>s.style.minHeight='118px');
+
+slider($('tsBubble'),{key:'bubbleR',label:'Bubble radius',min:0.25,max:10,log:true,step:0.01,fmt:v=>`${v.toFixed(2)} mm · ${fmtHz(physics.f0(v*1e-3,0,sim.liq()))}`});
+toggle($('tsBubble'),{key:'snap',label:'Snap pitch to pentatonic'});
+hint($('tsBubble'),'Click in the liquid to spawn one bubble. Deeper = higher pitch. Wheel changes radius.');
+slider($('tsDrip'),{key:'drip.size',label:'Drop diameter',min:1,max:6,step:0.1,fmt:v=>v.toFixed(1)+' mm'});
+slider($('tsDrip'),{key:'drip.rate',label:'Auto drip rate',min:0,max:10,step:0.05,fmt:v=>v>0?v.toFixed(2)+' /s':'off'});
+hint($('tsDrip'),'Click to drop one drop from the cursor height. Auto drips fall from the top at the last click position.');
+slider($('tsFaucet'),{key:'faucet.flow',label:'Flow',min:0,max:1,step:0.005,fmt:v=>(v*8).toFixed(2)+' L/min'+(v<0.12?' · drips':'')});
+hint($('tsFaucet'),'Hold to pour, wheel or pen pressure sets flow, Shift-click latches (Esc releases). Height above the surface sets impact speed. Below 0.96 L/min the stream breaks into drops.');
+hint($('tsHand'),'Drag through the liquid: speed sets how many bubbles are entrained. Crossing the surface splashes.');
+
+header($('secRain'),'Rain','rain.on');
+slider($('secRain'),{key:'rain.rate',label:'Intensity',min:10,max:10000,log:true,step:1,fmt:v=>Math.round(v)+' drops/s'});
+slider($('secRain'),{key:'rain.size',label:'Drop diameter',min:0.5,max:3,step:0.05,fmt:v=>v.toFixed(2)+' mm'});
+header($('secBoil'),'Boil','boil.on');
+const boilStage=v=>v<0.4?'crackle':v<0.7?'transition':'rolling';
+slider($('secBoil'),{key:'boil.heat',label:'Heat',min:0,max:1,step:0.005,fmt:v=>Math.round(v*100)+' % · '+boilStage(v)});
+header($('secVent'),'Vent','vent.on');
+slider($('secVent'),{key:'vent.rate',label:'Rate',min:0.5,max:50,log:true,step:0.01,fmt:v=>v.toFixed(2)+' /s'});
+slider($('secVent'),{key:'vent.size',label:'Bubble diameter',min:2,max:15,step:0.1,fmt:v=>v.toFixed(1)+' mm'});
+slider($('secVent'),{key:'vent.x',label:'Position',min:0,max:1,step:0.01,fmt:v=>Math.round(v*100)+' %'});
+toggle($('secVent'),{key:'vent.daughters',label:'Daughter bubbles'});
+toggle($('secVent'),{key:'vent.pulse',label:'Breathing pulse (4.5 s)'});
+
+// right panel
+header($('secLiquid'),'Liquid');
+select($('secLiquid'),{key:'liquid',label:'Liquid',options:Object.entries(LIQUIDS).map(([k,v])=>[k,v.name]),
+  extra:()=>sim.liq().label==='stylised'?'<span class="badge" title="Viscous-liquid behaviour is a stylised extrapolation of air-in-water physics">stylised</span>':'<span class="badge ok">measured</span>'});
+const liqHint=hint($('secLiquid'),'');
+header($('secVessel'),'Container & space');
+select($('secVessel'),{key:'container',label:'Container',options:Object.entries(CONTAINERS).map(([k,v])=>[k,v.name]),
+  on:v=>{ const c=CONTAINERS[v]; if(c.open) S.depth=c.defDepth; else sim.fill=S.fill=clamp(S.fill,0.05,0.9); }});
+slider($('secVessel'),{key:'depth',label:'Depth',min:0.1,max:30,log:true,step:0.01,fmt:v=>sim.cont().open? (v<1?(v*100).toFixed(0)+' cm':v.toFixed(2)+' m') : 'fill depth',disabled:()=>!sim.cont().open});
+const fillCtl=slider($('secVessel'),{key:'fill',label:'Fill level',min:0,max:0.97,step:0.005,fmt:v=>sim.cont().open?'—':Math.round(v*100)+' %',disabled:()=>!!sim.cont().open,on:v=>{ sim.fill=v; }});
+const rf=el('button',null,'Empty vessel'); rf.style.marginTop='4px'; $('secVessel').appendChild(rf); rf.addEventListener('click',()=>{ sim.fill=S.fill=0.04; changed(); syncUI(); });
+select($('secVessel'),{key:'space',label:'Space',options:Object.entries(SPACES).map(([k,v])=>[k,v.name])});
+header($('secListener'),'Listener');
+slider($('secListener'),{key:'listener',label:'Position',min:-1,max:1,step:0.01,fmt:v=>{ const g=physics.listenerGains(v); return g.m<0.02?'air mic':g.m>0.98?'hydrophone':`crossfade ${Math.round(g.m*100)} %`; }});
+slider($('secListener'),{key:'muffle',label:'Air-mic muffle',min:0,max:1,step:0.01,fmt:v=>v<0.02?'−6 dB > 4 kHz':v>0.98?'LP 1.8 kHz':`LP ${(4*Math.pow(0.45,v)).toFixed(1)} kHz · ${Math.round(v*100)} %`});
+hint($('secListener'),'Or drag the mic marker in the tank through the surface. Air: muffled bubbles, full splash. Hydrophone: full bubbles, rumble, −12 dB splash.');
+
+function syncUI(){ controls.forEach(c=>c.sync()); setTool(S.tool); $('master').value=S.master; showMaster(); $('seed').value=S.seed;
+  $('loopLen').value=String(S.loop.seconds); $('xfade').value=S.loop.crossfade; $('xfadeVal').textContent=S.loop.crossfade.toFixed(1)+' s';
+  const l=sim.liq(); liqHint.textContent=l.label==='stylised'?'Stylised extrapolation: physics is established for air in water only. Density, damping, size and dome are tuned by ear.':'Reference values (Minnaert, van den Doel 2005).'; }
+
+// master
+function showMaster(){ const v=S.master; $('masterVal').textContent=v<=0.001?'−∞ dB':(20*Math.log10(v)).toFixed(1)+' dB'; }
+$('master').addEventListener('input',e=>{ S.master=+e.target.value; showMaster(); changed(); });
+
+// presets
+const presetSel=$('preset');
+{ const op=el('option',null,'— choose preset —'); op.value=''; presetSel.appendChild(op); for(const k of Object.keys(PRESETS)){ const o=el('option',null,k); o.value=k; presetSel.appendChild(o); } }
+function applySettings(obj,name){
+  const keep={master:S.master,seed:S.seed};
+  const n=deepMerge(clone(DEFAULT_SETTINGS),obj); if(name){ n.master=keep.master; n.seed=keep.seed; }
+  for(const k of Object.keys(S)) delete S[k]; Object.assign(S,n);
+  const c=CONTAINERS[S.container]; if(c.open&&!(obj&&obj.depth)) S.depth=c.defDepth;
+  sim.s=S; sim.fill=S.fill; sim.faucet.active=false; sim.faucet.latched=false; sim.timers.drip=0.2;
+  S._preset=name||'';
+  changed(); syncUI();
+}
+presetSel.addEventListener('change',()=>{ if(presetSel.value) applySettings(PRESETS[presetSel.value],presetSel.value); });
+$('savePreset').addEventListener('click',()=>{ const o=clone(S); o.fill=sim.fill; delete o._preset; download(new Blob([JSON.stringify(o,null,2)],{type:'application/json'}),'bubblefoundry_preset.json'); });
+$('loadPreset').addEventListener('click',()=>$('presetFile').click());
+$('presetFile').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; try{ applySettings(JSON.parse(await f.text()),''); status('Loaded '+f.name); }catch(err){ status('Could not read preset: '+err.message); } e.target.value=''; });
+$('seed').addEventListener('change',e=>{ S.seed=clamp(Math.round(+e.target.value)||1,1,99999); e.target.value=S.seed; });
+$('loopLen').addEventListener('change',e=>{ S.loop.seconds=+e.target.value; });
+$('xfade').addEventListener('input',e=>{ S.loop.crossfade=+e.target.value; $('xfadeVal').textContent=S.loop.crossfade.toFixed(1)+' s'; });
+
+/* ---------- tank pointer ---------- */
+let micDrag=false;
+function unlock(){ if(!Audio.ready) Audio.init().catch(err=>status('Audio failed to start: '+err.message)); }
+$('unlock').addEventListener('pointerdown',e=>{ unlock(); });
+window.addEventListener('pointerdown',unlock,{capture:true});
+window.addEventListener('keydown',unlock,{capture:true});
+function tankPos(e){ const r=tank.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+function updateHand(p,down){
+  const H=sim.hand, s=G.toSim(p.x,p.y), now=performance.now()/1000, c=sim.cont();
+  const x=s.x, yf=s.yf, ha=s.hAbove;
+  if(!down&&H.t){ const dt=Math.max(0.004,now-H.t); const dx=(x-H.sx)*c.widthM, dy=(s.above?(ha-H.sh):(yf-H.sy)*Math.min(sim.liquidDepth(),1)); const v=Math.hypot(dx,dy)/dt; H.speed=Math.min(5,Math.max(H.speed,0.6*v+0.4*H.speed)); H.moved=true; }
+  H.x=x; H.yf=yf; H.hAbove=ha; H.sub=!s.above; H.sx=x; H.sy=yf; H.sh=ha; H.t=now;
+}
+tank.addEventListener('pointerdown',e=>{
+  const p=tankPos(e); pointer={...p,in:true}; tank.setPointerCapture(e.pointerId);
+  if(Math.hypot(p.x-G.micX(),p.y-G.micY())<16){ micDrag=true; return; }
+  const s=G.toSim(p.x,p.y);
+  if(S.tool==='bubble'){ sim.toolBubble(s.x,s.above?0.002:Math.max(0.002,s.yf),S.bubbleR); }
+  else if(S.tool==='drip'){ S.drip.x=s.x; sim.toolDrip(s.x,s.above?s.hAbove:sim.airTop()*0.95); }
+  else if(S.tool==='faucet'){ const F=sim.faucet; F.x=s.x; F.h=s.above?Math.max(0.005,s.hAbove):0.005; if(e.shiftKey){ F.latched=!F.latched; F.active=F.latched; } else F.active=true;
+    if(e.pointerType==='pen'&&e.pressure>0){ S.faucet.flow=e.pressure; syncUI(); } }
+  else if(S.tool==='hand'){ const H=sim.hand; H.down=true; H.moved=false; H.speed=0; H.t=0; updateHand(p,true); H.wasSub=H.sub; }
+});
+tank.addEventListener('pointermove',e=>{
+  const p=tankPos(e); pointer={...p,in:true};
+  if(micDrag){ const g=G; let L; if(p.y<g.surf) L=-(g.surf-p.y)/(g.surf-16); else L=(p.y-g.surf)/(g.bottom-g.surf-12); S.listener=clamp(L,-1,1); changed(); controls.forEach(c=>c.sync()); return; }
+  const s=G.toSim(p.x,p.y), F=sim.faucet;
+  if(S.tool==='faucet'){ if(!F.latched||e.buttons){ F.x=s.x; F.h=s.above?Math.max(0.005,s.hAbove):0.005; }
+    if(e.pointerType==='pen'&&e.pressure>0&&e.buttons){ S.faucet.flow=e.pressure; } }
+  if(S.tool==='hand'&&sim.hand.down) updateHand(p,false);
+});
+const endPointer=e=>{ micDrag=false; const F=sim.faucet; if(!F.latched) F.active=false; sim.hand.down=false; };
+tank.addEventListener('pointerup',endPointer); tank.addEventListener('pointercancel',endPointer);
+tank.addEventListener('pointerleave',()=>{ pointer.in=false; });
+tank.addEventListener('pointerenter',()=>{ pointer.in=true; });
+tank.addEventListener('wheel',e=>{ e.preventDefault(); const d=-Math.sign(e.deltaY);
+  if(S.tool==='bubble'){ S.bubbleR=clamp(S.bubbleR*Math.pow(1.08,d),0.25,10); }
+  else if(S.tool==='drip'){ S.drip.size=clamp(S.drip.size+0.2*d,1,6); }
+  else if(S.tool==='faucet'){ S.faucet.flow=clamp(S.faucet.flow+0.025*d,0,1); }
+  controls.forEach(c=>c.sync()); },{passive:false});
+window.addEventListener('keydown',e=>{
+  if(e.target&&(e.target.tagName==='INPUT'&&e.target.type!=='range'||e.target.tagName==='SELECT')) return;
+  const m={'1':'bubble','2':'drip','3':'faucet','4':'hand'}[e.key]; if(m){ setTool(m); }
+  if(e.key==='Escape'){ sim.faucet.latched=false; sim.faucet.active=false; }
+});
+
+/* ---------- HUD ---------- */
+function hud(){
+  const g=G; if(!g) return; let s='';
+  const tl={bubble:'BUBBLE',drip:'DRIP',faucet:'FAUCET',hand:'HAND'}[S.tool];
+  s+=`<span class="t">${tl}</span>`;
+  if(pointer.in){ const p=g.toSim(pointer.x,pointer.y), liq=sim.liq();
+    if(p.above) s+=` · ${(p.hAbove*100).toFixed(1)} cm above surface`;
+    else { const h=p.yf*sim.liquidDepth(); s+=` · depth ${h<1?(h*100).toFixed(1)+' cm':h.toFixed(2)+' m'}`;
+      if(S.tool==='bubble') s+=` · r ${S.bubbleR.toFixed(2)} mm → ${fmtHz(physics.f0(S.bubbleR*1e-3,h,liq))}`; } }
+  if(S.tool==='faucet'){ const F=sim.faucet; s+=`<br>H ${(F.h*100).toFixed(1)} cm · v ${Math.sqrt(2*9.81*F.h).toFixed(2)} m/s · Q ${(S.faucet.flow*8).toFixed(2)} L/min${F.active?(F.stream?' · stream':' · drips'):''}`; }
+  if(sim.lastSpawn){ const L=sim.lastSpawn; s+=`<br>last bubble r ${(L.r*1e3).toFixed(2)} mm · f0 ${fmtHz(L.f0)} · τ60 ${(6.9/L.d*1000).toFixed(1)} ms`; }
+  $('hud').innerHTML=s;
+  const l=sim.liq(); $('hudR').innerHTML=`${l.name.toUpperCase()} ${l.label==='stylised'?'<span class="badge">stylised</span>':''}<br>${sim.cont().name} · ${SPACES[S.space].name.toLowerCase()} space`;
+}
+function readouts(){
+  const st=Audio.stats; $('roVoices').textContent=Audio.ready?`${st.voices} / 1024`:'—'; $('roNoise').textContent=Audio.ready?`${st.noise} / 256`:'—';
+  $('roStat').textContent=Math.round(sim.statFrac*100)+' %'; $('roRate').textContent=Math.round(sim.rateEMA);
+  const c=sim.cont(); $('roF1').textContent=c.open?'— (open)':fmtHz(physics.columnF1(c,sim.fill));
+  const d=sim.liquidDepth(); $('roDepth').textContent=d<1?(d*100).toFixed(1)+' cm':d.toFixed(2)+' m';
+  const gr=st.master>0?20*Math.log10(Math.max(1e-6,st.gain)/st.master):0; $('roGain').textContent=(gr>-0.05?'0.0':gr.toFixed(1))+' dB';
+  const pk=st.peak||0, db=pk>0?20*Math.log10(pk):-90; document.querySelector('#meter i').style.width=clamp((db+48)/48*100,0,100)+'%';
+  if(!sim.cont().open&&Math.abs(S.fill-sim.fill)>0.004){ S.fill=sim.fill; fillCtl.sync(); }
+}
+
+/* ---------- main loop ---------- */
+let lastUI=0;
+function frame(){
+  const target=Audio.ready? Audio.ctx.currentTime+sim.clockBase : (performance.now()-perf0)/1000;
+  if(target-sim.time>0.5) sim.time=target-0.02;
+  let n=0; while(sim.time+PHYS.DT<=target&&n<60){ sim.step(PHYS.DT); n++; }
+  Audio.flush();
+  drawTank(); drawSpec(); drawCurve();
+  const now=performance.now(); if(now-lastUI>100){ lastUI=now; hud(); readouts(); if(Audio.rec) $('recTime').textContent=fmtTime((now-Audio.rec.t0)/1000); }
+  requestAnimationFrame(frame);
+}
+
+/* ======================= EXPORT ======================= */
+function fmtTime(s){ const m=Math.floor(s/60); return m+':'+(s%60).toFixed(1).padStart(4,'0'); }
+function status(t){ $('status').textContent=t; }
+function download(blob,name){ const a=el('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); }
+function addLink(blob,name){ const a=el('a',null,name); a.href=URL.createObjectURL(blob); a.download=name; $('exports').appendChild(a); }
+/** RIFF/WAVE PCM 24-bit. chs: Float32Array[] → ArrayBuffer */
+function encodeWav(chs,sr){
+  const nc=chs.length, n=chs[0].length, ba=nc*3, buf=new ArrayBuffer(44+n*ba), dv=new DataView(buf);
+  const w=(o,s)=>{ for(let i=0;i<s.length;i++) dv.setUint8(o+i,s.charCodeAt(i)); };
+  w(0,'RIFF'); dv.setUint32(4,36+n*ba,true); w(8,'WAVE'); w(12,'fmt '); dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,nc,true);
+  dv.setUint32(24,sr,true); dv.setUint32(28,sr*ba,true); dv.setUint16(32,ba,true); dv.setUint16(34,24,true); w(36,'data'); dv.setUint32(40,n*ba,true);
+  const u8=new Uint8Array(buf); let o=44;
+  for(let i=0;i<n;i++) for(let c=0;c<nc;c++){ let v=Math.round(clamp(chs[c][i],-1,1)*8388607); if(v<0) v+=16777216; u8[o]=v&255; u8[o+1]=(v>>8)&255; u8[o+2]=(v>>16)&255; o+=3; }
+  return buf;
+}
+const STEMS=['mix','bubbles','splash','vessel'];
+const safeName=s=>(s||'custom').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'custom';
+
+// ----- recording -----
+$('recBtn').addEventListener('click',async()=>{
+  if(Audio.rec){ Audio.node.port.postMessage({type:'rec',on:false}); $('recBtn').classList.remove('on'); $('recBtn').textContent='● Record'; status('Finishing recording…'); return; }
+  await Audio.init(); Audio.rec={chunks:[],frames:0,t0:performance.now(),stems:$('stems').checked};
+  Audio.node.port.postMessage({type:'rec',on:true}); $('recBtn').classList.add('on'); $('recBtn').textContent='■ Stop'; status('Recording live output (mix + stems)…');
+});
+let lastRecording=null;
+function finishRecording(){
+  const R=Audio.rec; Audio.rec=null; const n=R.frames, ch=[];
+  for(let c=0;c<8;c++){ const a=new Float32Array(n); let o=0; for(const k of R.chunks){ a.set(k[c].subarray(0,Math.min(k[c].length,n-o)),o); o+=k[c].length; if(o>=n) break; } ch.push(a); }
+  const sr=Audio.ctx.sampleRate, base=`bubblefoundry_rec_${safeName(S._preset)}_${(n/sr).toFixed(1)}s`;
+  lastRecording={ch,sr};
+  $('exports').innerHTML='';
+  for(let k=0;k<(R.stems?4:1);k++) addLink(new Blob([encodeWav([ch[2*k],ch[2*k+1]],sr)],{type:'audio/wav'}),`${base}_${STEMS[k]}.wav`);
+  status(`Recorded ${fmtTime(n/sr)} at ${sr} Hz. Click a file to download.`); $('recTime').textContent=fmtTime(n/sr);
+}
+
+// ----- offline rendering -----
+/** Render the current (or given) settings offline. opts: {seconds, settings, seed, sr, onStep(sim)} → {ch: Float32Array[8], sr, renderSeconds, sim} */
+async function renderOffline(opts){
+  const sr=opts.sr||48000, seconds=opts.seconds, set=clone(opts.settings||S);
+  const s2=new Sim(set,opts.seed||set.seed||1,sr,false); s2.fill=set.fill; if(opts.log) s2.log=[];
+  s2.emitStatic(0,1);
+  if(opts.setup) opts.setup(s2);
+  const steps=Math.ceil(seconds/PHYS.DT);
+  for(let i=0;i<steps;i++){ if(opts.onStep) opts.onStep(s2); s2.step(PHYS.DT); }
+  const ev=s2.ev, ne=ev.length/10, idx=new Uint32Array(ne); for(let i=0;i<ne;i++) idx[i]=i;
+  idx.sort((a,b)=>(ev[a*10]-ev[b*10])||(a-b));
+  const events=new Float64Array(ev.length); for(let i=0;i<ne;i++){ const s=idx[i]*10; for(let j=0;j<10;j++) events[i*10+j]=ev[s+j]; }
+  const len=Math.ceil(seconds*sr);
+  const ctx=new OfflineAudioContext({numberOfChannels:8,length:len,sampleRate:sr});
+  await addWorklet(ctx);
+  const node=new AudioWorkletNode(ctx,'bf-proc',{numberOfInputs:0,numberOfOutputs:4,outputChannelCount:[2,2,2,2],processorOptions:{events,seed:opts.seed||set.seed||1}});
+  const mg=ctx.createChannelMerger(8);
+  for(let k=0;k<4;k++){ const sp=ctx.createChannelSplitter(2); node.connect(sp,k); sp.connect(mg,0,2*k); sp.connect(mg,1,2*k+1); }
+  ctx.destination.channelInterpretation='discrete'; mg.connect(ctx.destination);
+  const t0=performance.now(); const buf=await ctx.startRendering(); const el2=(performance.now()-t0)/1000;
+  const ch=[]; for(let c=0;c<8;c++) ch.push(buf.getChannelData(c));
+  return {ch,sr,renderSeconds:el2,sim:s2,events:ne};
+}
+/** Seamless loop: render preroll + N + X, crossfade the tail onto the head (equal power). */
+async function renderLoop(o={}){
+  const seconds=o.seconds||S.loop.seconds, X=o.crossfade!=null?o.crossfade:S.loop.crossfade, pre=o.preroll!=null?o.preroll:4, sr=o.sr||48000;
+  const r=await renderOffline({seconds:pre+seconds+X+0.05,settings:o.settings||S,seed:o.seed||S.seed,sr});
+  const P=Math.round(pre*sr), N=Math.round(seconds*sr), XN=Math.round(X*sr);
+  const out={sr,renderSeconds:r.renderSeconds};
+  STEMS.forEach((name,k)=>{ out[name]=[0,1].map(c=>{ const src=r.ch[2*k+c], a=new Float32Array(N);
+    for(let i=0;i<N;i++) a[i]=src[P+i];
+    for(let i=0;i<XN;i++){ const th=Math.PI/2*i/XN; a[i]=src[P+i]*Math.sin(th)+src[P+N+i]*Math.cos(th); }
+    return a; }); });
+  return out;
+}
+let lastLoop=null, auditionSrc=null;
+$('exportBtn').addEventListener('click',async()=>{
+  const btn=$('exportBtn'); btn.disabled=true; status(`Rendering ${S.loop.seconds} s loop offline…`);
+  try{
+    const r=await renderLoop({}); lastLoop=r;
+    $('exports').innerHTML='';
+    const base=`bubblefoundry_${safeName(S._preset)}_${S.loop.seconds}s`;
+    for(let k=0;k<($('stems').checked?4:1);k++){ const nm=STEMS[k]; addLink(new Blob([encodeWav(r[nm],48000)],{type:'audio/wav'}),`${base}_${nm}.wav`); }
+    status(`Loop ready: ${S.loop.seconds} s, ${S.loop.crossfade.toFixed(1)} s seam crossfade, seed ${S.seed}, rendered in ${r.renderSeconds.toFixed(1)} s. Click a file to download.`);
+    $('auditionBtn').disabled=false;
+  }catch(err){ status('Export failed: '+err.message); console.error(err); }
+  btn.disabled=false;
+});
+$('auditionBtn').addEventListener('click',async()=>{
+  if(auditionSrc){ auditionSrc.stop(); auditionSrc=null; $('auditionBtn').textContent='▶ Audition'; return; }
+  if(!lastLoop) return; await Audio.init();
+  const ctx=Audio.ctx, b=ctx.createBuffer(2,lastLoop.mix[0].length,48000); b.copyToChannel(lastLoop.mix[0],0); b.copyToChannel(lastLoop.mix[1],1);
+  const src=ctx.createBufferSource(); src.buffer=b; src.loop=true; src.connect(Audio.analyser); src.start(); auditionSrc=src; $('auditionBtn').textContent='■ Stop audition';
+  status('Auditioning the exported loop on repeat — listen across the seam.');
+});
+
+/* ======================= TEST HOOKS ======================= */
+window.BF={
+  physics, LIQUIDS, CONTAINERS, PRESETS, PHYS, PARAM,
+  get settings(){ return S; }, get sim(){ return sim; }, get audio(){ return Audio; },
+  get lastSpawn(){ return sim.lastSpawn; },
+  get state(){ return { audio:Audio.ctx?Audio.ctx.state:'none', time:sim.time, particles:sim.np, fill:sim.fill, tool:S.tool, counters:{...sim.counters} }; },
+  activeVoices(){ return Audio.stats.voices; },
+  spawn({r,x=0.5,yf=0.01}){ return sim.toolBubble(x,yf,r*1e3); },
+  applyPreset(name){ applySettings(PRESETS[name],name); },
+  set(key,v){ setK(key,v); if(key==='fill') sim.fill=v; changed(); syncUI(); },
+  setTool, renderOffline, renderLoop, encodeWav, geom:()=>G, listenerGains:physics.listenerGains,
+  Sim, clone, DEFAULT_SETTINGS, get ready(){ return Audio.ready; },
+};
+
+syncUI(); setTool(S.tool);
+new ResizeObserver(()=>{ DPR=window.devicePixelRatio||1; }).observe(document.body);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

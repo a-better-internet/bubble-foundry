@@ -1,0 +1,117 @@
+[
+ {
+  "id": "M1.2",
+  "pass": true,
+  "detail": "{\"pre\":{\"audio\":\"none\",\"adv\":0.2999999999999994,\"overlay\":true},\"post\":{\"audio\":\"running\",\"overlay\":false}}"
+ },
+ {
+  "id": "M1.3",
+  "pass": true,
+  "detail": "f(1mm)=3260.0 f(3mm)=1086.7 click f0=1630.6 (h=7.5 mm)"
+ },
+ {
+  "id": "M1.4",
+  "pass": true,
+  "detail": "ratio=1.4029"
+ },
+ {
+  "id": "M1.5",
+  "pass": true,
+  "detail": "τ60 measured 45.5 ms vs 47.4 ms; pitch 1625 → 2000 Hz (f0 1630)"
+ },
+ {
+  "id": "M2.1",
+  "pass": true,
+  "detail": "rain 500/s, drip 9, vent 18, boil 2838"
+ },
+ {
+  "id": "M2.2",
+  "pass": true,
+  "detail": "1326 spawns, 0 below 1 mm"
+ },
+ {
+  "id": "M2.3",
+  "pass": true,
+  "detail": "{\"b20\":{\"collapse\":1630,\"rise\":0,\"risers\":0},\"b90\":{\"rise\":421,\"minR\":0.00205,\"statParams\":14}}"
+ },
+ {
+  "id": "M3.2",
+  "pass": true,
+  "detail": "f ratio 0.7906 (want 0.7906), d ratio 3.000"
+ },
+ {
+  "id": "M3.3",
+  "pass": true,
+  "detail": "{\"w3\":0.24259090652913645,\"w03\":0.061523204878023256,\"w01\":0.02,\"h3\":0.005567371200000001}"
+ },
+ {
+  "id": "M3.4",
+  "pass": true,
+  "detail": "{\"domes\":44,\"bursts\":44,\"minHold\":0.20000000000000995,\"gloopMaxF\":178.57671219311646,\"gloops\":44}"
+ },
+ {
+  "id": "M4.2",
+  "pass": true,
+  "detail": "{\"q05\":{\"drops\":22,\"bubbles\":0},\"q3\":{\"drops\":0,\"bubbles\":1466},\"q8\":{\"drops\":0,\"bubbles\":3818}}"
+ },
+ {
+  "id": "M4.3",
+  "pass": true,
+  "detail": "{\"mono\":true,\"first\":560.0687342023972,\"last\":3362.745098039215,\"fillLast\":0.97,\"check\":1}"
+ },
+ {
+  "id": "M3.5",
+  "pass": true,
+  "detail": "{\"water\":false,\"oil\":true,\"honey\":true,\"mud\":true,\"lava\":true}"
+ },
+ {
+  "id": "M4.1",
+  "pass": true,
+  "detail": "x=0.300 h=5.6 cm (exp 5.6), hud \"5.6 cm · v 1.05 m/s · Q 3.60 L\""
+ },
+ {
+  "id": "M4.4",
+  "pass": true,
+  "detail": "gain err 1.1e-16, hydro splash -11.95 dB, rumble rms 4.98e-3"
+ },
+ {
+  "id": "M2.4",
+  "pass": true,
+  "detail": "max smoothed step 0.70 dB (raw 100 ms 6.07), level -35.0 → -24.8 dBFS, stat frac at end 66 %"
+ },
+ {
+  "id": "M2.5",
+  "pass": true,
+  "detail": "offline render 13.43× real time at max rain + boil (18271 events)"
+ },
+ {
+  "id": "M5.2",
+  "pass": true,
+  "detail": "N=2880000, seam jump 1.76e-4 vs median step 5.26e-4, seam window -28.5 dB within [-29.8, -23.4]; loop rms -25.9 dBFS peak -4.6 dBFS; rendered in 0.6 s"
+ },
+ {
+  "id": "M5.3",
+  "pass": true,
+  "detail": "bit-identical: true"
+ },
+ {
+  "id": "M5.4",
+  "pass": true,
+  "detail": "max |mix − Σstems| = 4.47e-8"
+ },
+ {
+  "id": "M5.1",
+  "pass": true,
+  "detail": "{\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":44100,\"dur\":5.059041666666666,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.1s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.1s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.1s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.1s_vessel.wav\"],\"rms\":0.016523276041358927}"
+ },
+ {
+  "id": "M5.5",
+  "pass": true,
+  "detail": "{\"Glass filling\":true,\"Swamp (60 s loop)\":true,\"Cave drip\":true,\"Rain on a pond\":true,\"Pot to the boil\":true,\"Diver exhale (hydrophone)\":true}"
+ },
+ {
+  "id": "M1.1",
+  "pass": true,
+  "detail": "file:// errors []; http errors []"
+ }
+]

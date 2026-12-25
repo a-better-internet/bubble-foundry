@@ -1,7 +1,7 @@
 # Bubble Foundry — SPEC (first prototype)
 
 Source brief: `docs/Bubble_Foundry_Brief.pdf`. Code and visual rules: `CLAUDE.md`. Deliverable: one self-contained `index.html`.
-Status: draft v1. Decisions marked **[tune]** are ear-tuned starting values; **[stylised]** marks non-water extrapolation.
+Status: **v2, approved by the user 2026-12-24** (critic's fixes folded in; see §2.12). Decisions marked **[tune]** are ear-tuned starting values; **[stylised]** marks non-water extrapolation.
 
 ## 1. Goals and non-goals
 
@@ -16,15 +16,15 @@ Status: draft v1. Decisions marked **[tune]** are ear-tuned starting values; **[
 1. **Pointer conflict.** "Click to spawn" (M1), "click to drop" (Drip), "cursor aims faucet" and "drag through liquid" (Hand) all fight over the same pointer. → One **active pointer tool**: Bubble · Drip · Faucet · Hand (keys 1–4, buttons in the left panel). Rain, Boil and Vent are ambient sources with on/off switches and sliders, and they run alongside any tool.
 2. **A rising bubble is mostly silent.** A bubble rings once when it forms (in the first tens of ms) and may sound again when it bursts. The audible chirp is van den Doel's term. The pressure change while the bubble rises is far too small to hear within one ring. → A voice's pitch is fixed when it spawns (from its depth at formation) and the chirp is added on top. The particle that rises afterwards is visual only until it bursts. The flash follows the voice envelope, not the particle's lifetime.
 3. **Liquid density changes pitch.** Minnaert gives f0 = (1/2πr)·√(3γP/ρ). The brief's 3.26 m/s is that formula for water at 1 atm (γ=1.4 gives 3.28). → Pitch scales with √(ρ_water/ρ_liquid). Mud and lava therefore ring lower from physics alone, and the hydrostatic pressure term uses the liquid's own ρ. *(The brief's rule of "+1.4× at 10 m" holds for water.)*
-4. **What "depth" means.** → The Depth control (0.1–30 m) sets the real depth that the tank's bottom stands for. A bubble formed at fraction y of the tank height has a depth of h = y·Depth, and P = P0 + ρ·g·h.
+4. **What "depth" means.** → For Pond and Open ocean, the Depth control (0.1–30 m) sets the real depth of the bottom. Glass, pot and tub use their real fill depth (fill × rim height) and the Depth control is disabled for them. A bubble formed at fraction y of the liquid depth has h = y·depth, and P = P0 + ρ·g·h.
 5. **Real-time loop export is slow and not repeatable.** → Loop export is an **offline render** of the current settings. It is deterministic (seeded PRNG), runs faster than real time, and contains no live gestures. Live gestures are captured by the separate **Record** button (real time). See Q2.
 6. **Sources start from silence.** A loop rendered from cold has a fade-in. → Loop render uses a 4 s pre-roll (sim and audio), which is thrown away.
 
 ### 2.2 Bubble model (after van den Doel 2005, "Physically based models for liquid sounds")
 - `f0(r, h, liq) = (3.26 / r) · √(P/P0) · √(1000/ρ_liq)`, with r in m and P = P0 + ρ_liq·g·h, P0 = 101325 Pa. A 1 mm bubble at the surface in water gives 3260 Hz.
-- Decay rate `d(r) = (0.13 + 0.0072 · r^-1.5) · liq.dampMul` in s⁻¹, r in m. At 1 mm d ≈ 228 s⁻¹ (τ ≈ 4.4 ms); at 3 mm d ≈ 44 s⁻¹. **Builder must check this formula against the paper.** The paper may instead state damping as a function of f0 (d = 0.043·f0 + 0.0014·f0^1.5). Keep whichever form gives τ of about 3–30 ms for r = 0.5–3 mm, and record the choice here.
-- Chirp: `f(t) = f0 · (1 + σ·t)`, with σ = ε·d and ε = 0.1 **[tune]**.
-- Amplitude: `a = A0 · (r / 1mm)^α · jitter`, with α = 1.2 **[tune]**. Jitter: ±25 % on gain and ±3 % on f0 for every bubble (brief risk "too clean").
+- Decay rate `d(r) = (0.13/r + 0.0072 · r^-1.5) · liq.dampMul` in s⁻¹, r in m (van den Doel 2005, r-form). At 1 mm d ≈ 358 s⁻¹ (e-fold 2.8 ms); at 0.5 mm ≈ 904 s⁻¹ (1.1 ms); at 3 mm ≈ 90 s⁻¹ (11 ms). The r-form is kept (not the f-form) so `dampMul` alone sets the liquid's damping ratio (M3.2 = ×3 for mud).
+- Chirp: `f(t) = f0 · (1 + σ·t)`, with σ = ε·d. ε = 0.1 for formation bubbles, 0.25–0.6 for impact-entrained bubbles (drip/rain/faucet plinks) **[tune]**. Chirp is clamped at 2× f0. Implemented as a per-sample linear frequency ramp on a table oscillator (exact for the linear chirp). 0.3 ms attack on every voice so onsets never click.
+- Amplitude: `a = gain_source · (r / 1mm)^α · jitter`, with α = 0.35 **[tune]** (bigger bubbles are already louder through their longer decay). Jitter: ±25 % on gain and ±3 % on f0 for every bubble (brief risk "too clean").
 - Voice life ends when the envelope falls below −80 dB, or after 2 s at most.
 
 ### 2.3 Voice engine (AudioWorklet)
@@ -41,7 +41,7 @@ Status: draft v1. Decisions marked **[tune]** are ear-tuned starting values; **[
 
 ### 2.4 Listener crossfade
 The listener position is a draggable mic marker in the tank, mirrored by the right-panel slider. m = smoothstep over ±4 % of tank height around the surface (0 = air, 1 = hydrophone). Gains are equal-power: air·cos(m·π/2), hydro·sin(m·π/2).
-- **Air mic**: bubbles pass through a 2-pole low-pass at 1.8 kHz and −4 dB **[tune]** (the brief asks for "muffled"). Splash is at 0 dB.
+- **Air mic** (user decision): bubbles get a gentle muffle by default, about −6 dB above 4 kHz (dry·g + lowpass·(1−g)). A Muffle slider runs from that to a full 2-pole low-pass at 1.8 kHz. Air bubbles are at −3 dB; splash is at 0 dB.
 - **Hydrophone**: bubbles are full band at +3 dB, splash is at −12 dB, and a rumble is added. The rumble is brown noise low-passed at 120 Hz, with level following a 1 s average of bubble activity.
 
 ### 2.5 Vessel and container
@@ -66,7 +66,8 @@ The listener position is a draggable mic marker in the tank, mirrored by the rig
 | Mud | 1600 | 2 | 3.0 | 0.15 | 2.5 | 0.8 | sediment noise (brown, low-passed at 400 Hz, on splash bus) | [stylised] |
 | Lava | 2700 | 100 | 4.0 | 0.04 | 4.0 | 1.0 | hiss (high-passed at 3 kHz) + crackle impulses | [stylised] |
 
-- **Rise speed**: v = riseMul · min(Stokes 2Δρ·g·r²/(9μ), 0.25 m/s for r < 1 mm, or 0.71·√(g·2r) for larger bubbles), plus horizontal wobble.
+- **Rise speed** (physics): water uses a tabulated terminal-velocity curve for slightly contaminated water (Clift-style; ≈0.02 m/s at 0.1 mm, 0.2 m/s at 1 mm, ≈0.25 m/s at 1.5–5 mm, 0.31 m/s at 10 mm). Other liquids: v = min(v_water·riseMul, Stokes 2Δρgr²/(9μ)).
+- **Rise speed** (simulation, user decision Q-viscous): in viscous liquids the drawn/simulated rise is floored at 50 % of water speed for r ≥ 2 mm (25 % below), and simulated motion treats the tank as at most 0.6 m deep, so bubbles surface and gloop within a few seconds. Labelled **[stylised]** in the UI. `BF.physics.riseSpeed` still returns the unfloored physical value.
 - **Dome and gloop**: if dome > 0, a bubble with r > 3 mm that reaches the surface swells into a cap for (0.2–1.5 s)·dome. It then bursts: a pop transient goes to splash, and a low "gloop" voice goes to bubbles. The gloop is a voice with f = 40–200 Hz (∝ 1/cap radius) and heavy damping **[stylised]**.
 - In water, a bubble with r > 2 mm that reaches the surface bursts with a small pop and splash.
 
@@ -74,7 +75,7 @@ The listener position is a draggable mic marker in the tank, mirrored by the rig
 Each source draws r from a log-normal distribution (median, spread), then reweights it by the editable **size curve**. The curve is 8 points over r = 0.2–10 mm on a log scale and acts as a multiplier on probability. It is global and applies to all sources. Rates and sizes below are **[tune]**.
 - **Bubble tool**: a click spawns one bubble at the cursor. The radius slider runs 0.25–10 mm and the mouse wheel adjusts it.
 - **Drip**: a click drops one drop, and an auto-rate slider runs 0–10 /s. Drop size is 1–6 mm. Impact gives a splash transient. The chance of an entrapped "plink" bubble is 0.6 **[tune]**, with r ≈ 0.4·drop r ±30 %.
-- **Rain**: Poisson drops at intensity 0–2000 /s over the full width. Drop size 0.5–3 mm. Each drop is a smaller copy of the drip model. Rain on a pond must not be pure plinks: the entrapment chance falls with drop size.
+- **Rain**: Poisson drops at intensity 0–10000 /s over the full width. Drop size 0.5–3 mm. Each drop is a smaller copy of the drip model. Rain on a pond must not be pure plinks: the entrapment chance falls with drop size.
 - **Vent**: a bottom nozzle (position set by x slider). Rate is 0.5–50 bursts/s, burst size 2–15 mm, and an option adds a chain of smaller daughters.
 - **Boil**, heat 0–100 %:
   - Below 40 %: sub-mm cavitation bubbles at the bottom that collapse on the spot. These are short, bright, crackling voices with dampMul ×3 and are never released to rise.
@@ -182,12 +183,25 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 5. (T) Each of the 6 presets loads without errors and sets every control it names, and the UI readouts update.
 6. (E) A 60 s swamp loop played on repeat has no audible seam.
 
-## 6. Open questions for the user (recommended default in bold)
-1. **Pointer model**: one active tool at a time (Bubble/Drip/Faucet/Hand, keys 1–4) vs gestures overloaded by modifier keys. → **Tool selector.**
+## 6. Questions put to the user (resolved 2026-12-24: all recommended defaults accepted)
+1. ✅ **Pointer model**: one active tool at a time (keys 1–4). The faucet pours while held; the wheel sets flow; Shift-click latches.
 2. **Loop export source**: offline render of the current settings (fast, deterministic, no hand gestures) vs looping a live take. → **Offline render. Record captures live takes.**
 3. **Export format**: → **48 kHz, 24-bit PCM stereo WAV.** Float32 is a possible option.
 4. **Stem definition**: post-listener stems that sum exactly to the mix vs dry pre-listener stems. → **Post-listener, summing to the mix.**
-5. **Air-mic character**: follow the brief literally (muffled bubbles, as a stylised choice) vs a more physical, brighter air pickup. → **Follow the brief, with a "muffle" amount slider defaulting to 1.8 kHz.**
+5. ✅ **Air-mic character**: gentle muffle by default (−6 dB shelf above 4 kHz), with a slider down to a 1.8 kHz low-pass.
 6. **Target browsers**: → **Chromium desktop (primary) and Firefox (best effort). Safari untested.**
 7. **User presets**: → **Built-ins only, plus save/load as a JSON file.** localStorage is not used, so behaviour stays the same under `file://`.
 8. **Default loop length and crossfade**: → **60 s with a 2 s crossfade.** Options are 10/30/60/120 s and 0.5–5 s.
+9. ✅ **Viscous rise time**: capped at a few seconds, labelled stylised (see §2.6).
+10. ✅ The critic's other defaults: a small built-in space (none / room / cave FDN on the vessel stem); natural loudness with a linked gain rider only above −3 dBFS.
+
+### 2.12 Changes after the critic's review (approved with the spec)
+- Corrected the damping formula (§2.2) and the rise curve (§2.6); viscous rise floor (§2.6).
+- **Headroom**: no limiter on the mix alone. A linked gain rider (−3 dBFS threshold, 128-sample look-ahead) multiplies all three stems by the same gain, so mix = sum of stems still holds.
+- **Space**: a 4-line FDN reverb (none / room / cave) writes into the vessel stem.
+- **Splash overload**: when too many splash bursts are requested (budget 200 of 256 noise voices), the excess energy goes to a continuous "splash bed" noise layer on the splash bus, the way excess bubbles go to the 8-band statistical layer.
+- **AudioContext** is created on the first user gesture (Chrome warns otherwise). AC M1.2 becomes: before the gesture, the "start audio" overlay is shown and the UI and sim still run; after it the context is `running`.
+- **Event queue**: the live worklet scans pending events every block (out-of-order safe); the offline render passes a pre-sorted event list through `processorOptions`, so it is deterministic.
+- **The worklet sends no envelope messages**: the main thread computes the flash from the same a·e^(−dt).
+- **ACs adjusted**: M1.5 uses `BF.renderOffline` with a setup hook. M2.4 ramps 1000 → 6000 /s, then checks that there are no >1.5 dB steps between adjacent 100 ms windows after 1 s smoothing. M2.5 checks the offline render-speed ratio is > 1 at max rain + boil (a worklet cannot see dropouts). M5.2 compares RMS over 1 s windows.
+- **Deferred**: recorded stems are kept (cheap) but Firefox is best effort only; Hand has no splash spray beyond droplets and ripples.
