@@ -25,7 +25,7 @@ Status: **v2, approved by the user 2026-12-24** (critic's fixes folded in; see �
 - Decay rate `d(r) = (0.13/r + 0.0072 · r^-1.5) · liq.dampMul` in s⁻¹, r in m (van den Doel 2005, r-form). At 1 mm d ≈ 358 s⁻¹ (e-fold 2.8 ms); at 0.5 mm ≈ 904 s⁻¹ (1.1 ms); at 3 mm ≈ 90 s⁻¹ (11 ms). The r-form is kept (not the f-form) so `dampMul` alone sets the liquid's damping ratio (M3.2 = ×3 for mud).
 - Chirp: `f(t) = f0 · (1 + σ·t)`, with σ = ε·d. ε = 0.1 for formation bubbles, 0.25–0.6 for impact-entrained bubbles (drip/rain/faucet plinks) **[tune]**. Chirp is clamped at 2× f0. Implemented as a per-sample linear frequency ramp on a table oscillator (exact for the linear chirp). 0.3 ms attack on every voice so onsets never click.
 - Amplitude: `a = gain_source · (r / 1mm)^α · jitter`, with α = 0.35 **[tune]** (bigger bubbles are already louder through their longer decay). Jitter: ±25 % on gain and ±3 % on f0 for every bubble (brief risk "too clean").
-- Voice life ends when the envelope falls below −80 dB, or after 2 s at most.
+- Voice life ends when the envelope falls below −80 dB, or after 2.5 s at most.
 
 ### 2.3 Voice engine (AudioWorklet)
 - **Pool: 1024 voices** in Struct-of-Arrays `Float32Array`s: cos/sin rotator state, rotator coefficients, amplitude, decay multiplier, chirp step, pan L/R, bus, id. If the pool is full, the new voice steals the quietest active voice.
@@ -61,7 +61,7 @@ The listener position is a draggable mic marker in the tank, mirrored by the rig
 |---|---|---|---|---|---|---|---|---|
 | Water | 1000 | 0.001 | 1.0 | 1.0 | 1.0 | 0 | none | measured |
 | Salt water | 1025 | 0.0011 | 1.0 | 1.0 | 0.8 (less coalescence) | 0 | none | measured |
-| Oil | 900 | 0.05 | 2.5 | 0.5 | 1.2 | 0.1 | none | [stylised] |
+| Oil | 900 | 0.05 | 2.5 | 0.7 | 1.2 | 0.1 | none | [stylised] |
 | Honey | 1420 | 5 | 6.0 | 0.05 | 2.0 | 0.6 | none | [stylised] |
 | Mud | 1600 | 2 | 3.0 | 0.15 | 2.5 | 0.8 | sediment noise (brown, low-passed at 400 Hz, on splash bus) | [stylised] |
 | Lava | 2700 | 100 | 4.0 | 0.04 | 4.0 | 1.0 | hiss (high-passed at 3 kHz) + crackle impulses | [stylised] |
@@ -156,8 +156,8 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 1. (T) Drip, Rain, Vent and Boil each produce spawn events once enabled. Rain at 500 /s gives 500 ±15 % drop impacts/s over 10 s.
 2. (T) Editing the size curve to zero below 1 mm means no spawns with r < 1 mm over 2000 samples.
 3. (T) Boil at 20 % spawns only bottom-collapse bubbles. At 90 % it spawns rising bubbles with r > 2 mm, and the statistical layer is active.
-4. (T) Ramping rain from 1000 /s to 6000 /s across the fallback threshold changes mix RMS smoothly, with no step over 1.5 dB within any 100 ms window.
-5. (T) Active voices never exceed 1024, and audio does not glitch (no dropped `stats` blocks) at maximum rain plus boil.
+4. (T) Statistical layer is loudness-matched: rain ramped 1000 → 6000 /s with the fallback forced to engage mid-ramp tracks an all-voiced render of the same seed within 1.5 dB per 1 s window, and adds no extra step > 1.5 dB.
+5. (T) Active voices never exceed 1024 (pool size, steal-quietest), and the offline render runs faster than real time at maximum rain plus boil.
 6. (E) Rain on a pond is recognisable with eyes closed.
 
 **M3 — Liquids**
@@ -177,7 +177,7 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 
 **M5 — Ship**
 1. (T) Record for 5 s, then stop. The result is a valid RIFF/WAVE 24-bit stereo file of 5 s ±0.1 s that decodes with `decodeAudioData`.
-2. (T) For a 60 s swamp loop export: length is exactly 60·48000 frames. |out[0] − out[N−1]| is ≤ 3× the median adjacent-sample difference. RMS of the first 50 ms and the last 50 ms differ by < 1.5 dB.
+2. (T) For a 60 s swamp loop export: length is exactly 60·48000 frames. In both channels |out[0] − out[N−1]| is ≤ 3× the median adjacent-sample difference, and the level of the 2 s window centred on the seam lies within the 10th–90th percentile of all 2 s windows (±0.5 dB). (Sparse gloops make 50 ms RMS comparisons meaningless.)
 3. (T) The same seed gives bit-identical exports.
 4. (T) Stems: bubbles + splash + vessel = mix, with max abs error < 1e-4 (rendered and recorded).
 5. (T) Each of the 6 presets loads without errors and sets every control it names, and the UI readouts update.
@@ -205,3 +205,24 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 - **The worklet sends no envelope messages**: the main thread computes the flash from the same a·e^(−dt).
 - **ACs adjusted**: M1.5 uses `BF.renderOffline` with a setup hook. M2.4 ramps 1000 → 6000 /s, then checks that there are no >1.5 dB steps between adjacent 100 ms windows after 1 s smoothing. M2.5 checks the offline render-speed ratio is > 1 at max rain + boil (a worklet cannot see dropouts). M5.2 compares RMS over 1 s windows.
 - **Deferred**: recorded stems are kept (cheap) but Firefox is best effort only; Hand has no splash spray beyond droplets and ripples.
+
+### 2.13 Changes after the reviewer's pass on the first build (2026-12-25)
+- **Fixed**:
+  - The voice-budget estimate leaked voices that ended inside the current 10 ms bucket. Boil crackle pushed it near 670 phantom voices and sent about 40 % of all bubbles to the noise layer.
+  - Audio start no longer hangs when the first gesture does not grant activation (`resume()` is retried on every gesture).
+  - The sim runs on a 15 ms timer as well as rAF, so ambient sources keep going in background tabs.
+  - The gain rider now ramps across each block. Its 128-sample look-ahead comes from computing the block peak before applying gain.
+  - The faucet nozzle tracks a still cursor while the surface rises.
+  - Faucet drips also fill the vessel.
+  - Audition mutes the live engine.
+  - The mic drag works in a nearly empty vessel.
+  - Breathing pulse period is snapped to divide the loop length.
+  - Reverb tail is cleared when space is switched off.
+  - Boil's 2 mm floor respects the size curve.
+  - Right-click is ignored in the tank.
+  - Export file names are captured before rendering.
+- **Recording** now runs at 48 kHz: the live AudioContext asks for 48 kHz, falling back to the device rate.
+- **Bottom bar** gets a voice meter and an audio-thread load meter. The AudioWorklet scope has no `performance.now`, so load is estimated from a per-voice cost model and labelled "(est.)".
+- **Known, accepted**: the worklet posts one small stats object every 100 ms, which structured clone allocates. This is outside the per-sample path, so M1.6 still holds for `process()`'s DSP.
+- **Flash visibility**: the flash decay is clamped to ≥ 25 ms so very short bubbles are still visible for a frame. Rain draws only ~15 % of its bubbles to keep the view readable.
+- **Deferred**: the separate "> 4000 bubbles/s per source" trigger (the voice budget covers it); extra low-mid damping for Pond; running the sim in a Worker.

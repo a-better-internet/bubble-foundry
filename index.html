@@ -84,8 +84,10 @@ button.rec.on{background:var(--bad);border-color:var(--bad);color:#fff}
 #exports{font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 10px}
 #exports a{color:var(--accent2)}
 #status{font:11px var(--mono);color:var(--dim);min-height:15px}
-#meter{width:120px;height:8px;background:#0b151c;border:1px solid var(--border);border-radius:2px;position:relative;overflow:hidden}
-#meter i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--accent),#8fe0ff 75%,var(--warm) 92%,var(--bad));width:0}
+#meter{width:120px;}
+.bar{width:84px;}
+#meter,.bar{height:8px;background:#0b151c;border:1px solid var(--border);border-radius:2px;position:relative;overflow:hidden}
+#meter i,.bar i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--accent),#8fe0ff 75%,var(--warm) 92%,var(--bad));width:0}
 .tsec{display:none}
 .tsec.show{display:block}
 </style>
@@ -176,6 +178,8 @@ button.rec.on{background:var(--bad);border-color:var(--bad);color:#fff}
         <button id="exportBtn">Export loop</button>
         <button id="auditionBtn" disabled>▶ Audition</button>
       </div>
+      <div class="trow"><span class="lbl">Voices</span><div id="vmeter" class="bar"><i></i></div><span class="mono" id="vmeterVal" style="color:var(--accent2);font-size:11.5px;width:64px">0</span>
+        <span class="lbl">Audio thread</span><div id="cmeter" class="bar"><i></i></div><span class="mono" id="cmeterVal" style="color:var(--accent2);font-size:11.5px">—</span></div>
       <div id="status">Loop export renders the ambient sources (rain, boil, vent, auto-drip) offline at 48 kHz / 24-bit.</div>
       <div id="exports"></div>
     </div>
@@ -192,6 +196,7 @@ const P_LISTEN=0,P_MUFFLE=1,P_STREAM=2,P_STREAMF=3,P_STREAMPAN=4,P_WASH=5,P_SED=
       P_COLF=9,P_COLG=10,P_B1=11,P_B2=12,P_B3=13,P_BODYG=14,P_REVMIX=15,P_REVRT=16,P_MASTER=17,
       P_STAT0=18,P_BED=26,P_BEDF=27,P_REVDAMP=28,NP=32;
 const STAT_FC=[125,250,500,1000,2000,4000,8000,16000], STAT_Q=1.41, NVAR=1/3;
+const PERF=(typeof performance!=='undefined'&&performance.now)?performance:null;
 const AIR_BUB=0.708, HYDRO_BUB=1.413, HYDRO_SPL=0.25; // listener gains (SPEC §2.4) [tune]
 
 class BFProc extends AudioWorkletProcessor{
@@ -261,7 +266,7 @@ class BFProc extends AudioWorkletProcessor{
     this.gain=this.S[P_MASTER]; this.peakEnv=0; this.relK=Math.exp(-128/(1.5*sr));
     // recording
     this.rec=false; this.CH=16384; this.recBufs=null; this.recPos=0;
-    this.statCount=0; this.peakOut=0;
+    this.statCount=0; this.peakOut=0; this.busy=0; this.loadMeasured=!!PERF;
     this.port.onmessage=e=>this.onMsg(e.data);
   }
   onMsg(m){
@@ -334,7 +339,7 @@ class BFProc extends AudioWorkletProcessor{
     const w=2*Math.PI*f/sr, al=Math.sin(w)/(2*Q), a0=1+al;
     arr[o]=al/a0; arr[o+1]=-2*Math.cos(w)/a0; arr[o+2]=(1-al)/a0; }
   process(inputs,outputs){
-    const N=128, sr=this.sr, bs=currentFrame, be=bs+N;
+    const N=128, sr=this.sr, bs=currentFrame, be=bs+N, tStart=PERF?PERF.now():0;
     // ---------- events ----------
     if(this.offline){
       const q=this.q;
@@ -474,6 +479,8 @@ class BFProc extends AudioWorkletProcessor{
     const RT=Math.max(0.1,S[P_REVRT]);
     if(Math.abs(RT-this.lastRT)>0.01){ this.lastRT=RT; for(let i=0;i<4;i++) this.dg[i]=Math.pow(10,-3*this.dlen[i]/(sr*RT)); }
     const oV=this.oV, cq=this.cq, cz=this.cz, bqq=this.bq, bz=this.bz;
+    if(revMix<=1e-4&&this.revDirty){ this.revDirty=false; for(let q=0;q<4;q++){ this.dlp[q]=0; this.dl[q].fill(0); } } // clear stale tail once
+    if(revMix>1e-4) this.revDirty=true;
     const doCol=colG>1e-4, doBody=bodyG>1e-4, doRev=revMix>1e-4;
     const dl=this.dl, dlen=this.dlen, dpos=this.dpos, dlp=this.dlp, dg=this.dg, dmp=S[P_REVDAMP];
     for(let i=0;i<N;i++){
@@ -503,8 +510,6 @@ class BFProc extends AudioWorkletProcessor{
           dl[0][dpos[0]]=xin+dg[0]*h0; dl[1][dpos[1]]=xin+dg[1]*h1; dl[2][dpos[2]]=xin+dg[2]*h2; dl[3][dpos[3]]=xin+dg[3]*h3;
           for(let q=0;q<4;q++){ if(++dpos[q]>=dlen[q]) dpos[q]=0; }
           vl+=(y0+y2)*0.5*revMix; vr+=(y1+y3)*0.5*revMix;
-        } else if(dlp[0]!==0){ // let the tail die cleanly when space is switched off
-          for(let q=0;q<4;q++){ dlp[q]=0; dl[q].fill(0); }
         }
       }
       oV[0][i]=vl; oV[1][i]=vr;
@@ -516,7 +521,7 @@ class BFProc extends AudioWorkletProcessor{
     this.peakEnv=Math.max(pk,this.peakEnv*this.relK);
     const thr=0.708; // −3 dBFS
     const target=this.peakEnv*master>thr? thr/this.peakEnv : master;
-    const g0=this.gain, g1=target<g0? target : g0+(target-g0)*0.02;
+    const g0=this.gain, g1=target<g0? target : g0+(target-g0)*0.02; // ramps across the block; block peak is known first
     this.gain=g1;
     // ---------- outputs ----------
     const outs=outputs;
@@ -525,7 +530,7 @@ class BFProc extends AudioWorkletProcessor{
       const mx=outs[0]&&outs[0][c], ob=outs[1]&&outs[1][c], os=outs[2]&&outs[2][c], ov=outs[3]&&outs[3][c];
       const sb=oB[c], ss=oS[c], sv=oV[c];
       for(let i=0;i<N;i++){
-        const g=target<g0? g1 : g0+(g1-g0)*(i/N);
+        const g=g0+(g1-g0)*((i+1)/N);
         const b=sb[i]*g, s=ss[i]*g, v=sv[i]*g, x=b+s+v;
         if(mx) mx[i]=x; if(ob) ob[i]=b; if(os) os[i]=s; if(ov) ov[i]=v;
         sb[i]=b; ss[i]=s; sv[i]=v;
@@ -533,6 +538,8 @@ class BFProc extends AudioWorkletProcessor{
       }
     }
     if(opk>this.peakOut) this.peakOut=opk;
+    // audio-thread load: measured if performance.now exists here, else a per-voice cost model
+    this.busy+=PERF? PERF.now()-tStart : (this.nAct*0.0011+this.nnAct*0.0014+0.02);
     // ---------- record tap ----------
     if(this.rec&&this.recBufs){
       let p=this.recPos;
@@ -547,8 +554,10 @@ class BFProc extends AudioWorkletProcessor{
     // ---------- stats ----------
     if(!this.offline && ++this.statCount>=Math.round(0.1*sr/N)){
       this.statCount=0;
-      this.port.postMessage({type:'stats',voices:this.nAct,noise:this.nnAct,stolen:this.stolen,gain:this.gain,master:master,peak:this.peakOut});
-      this.peakOut=0;
+      const winMs=Math.round(0.1*sr/N)*N/sr*1000;
+      // one small message per 100 ms (structured clone allocates; accepted, see SPEC §2.12)
+      this.port.postMessage({type:'stats',voices:this.nAct,noise:this.nnAct,stolen:this.stolen,gain:this.gain,master:master,peak:this.peakOut,load:this.busy/winMs,measured:this.loadMeasured});
+      this.peakOut=0; this.busy=0;
     }
     return true;
   }
@@ -722,7 +731,7 @@ class Sim {
   // ---------- event emission ----------
   push(t,kind,a,b,c,d,e,f,g,h){ this.ev.push(this.frame(t),kind,a,b,c,d,e,f,g,h); }
   param(t,idx,val,imm=0){ if(!imm&&this.lastSent[idx]===val) return; this.lastSent[idx]=val; this.push(t,2,idx,val,imm,0,0,0,0,0); }
-  budgetAdd(arr,t,life){ const b=Math.floor((t+life)/0.01); arr[b&511]++; }
+  budgetAdd(arr,t,life){ const b=Math.max(Math.floor((t+life)/0.01),this.bucket+1); arr[b&511]++; }
   advanceBudget(t){ const nb=Math.floor(t/0.01); if(nb-this.bucket>500) this.bucket=nb-500;
     while(this.bucket<nb){ this.bucket++; const i=this.bucket&511; this.vAct-=this.vb[i]; this.nAct-=this.nb[i]; this.vb[i]=0; this.nb[i]=0; }
     if(this.vAct<0) this.vAct=0; if(this.nAct<0) this.nAct=0; }
@@ -875,13 +884,13 @@ class Sim {
         const ns=this.poisson(30*Q*v*dt);
         for(let k=0;k<ns;k++) this.noise(t+R()*dt,TUNE.faucetSplash*Math.sqrt(Q)*v*(0.5+R()),80+80*R(),1500+3500*R(),0.8,F.x,1,0.001);
         if(R()<dt*12) this.ripple(F.x,0.5*Q);
-        if(!cont.open){ const area=Math.PI*cont.radius*cont.radius; this.fill=Math.min(0.97,this.fill+Q*8/60000*dt/(area*cont.rimH)); }
       }
+      if(!cont.open&&Q>0){ const area=Math.PI*cont.radius*cont.radius; this.fill=Math.min(0.97,this.fill+Q*8/60000*dt/(area*cont.rimH)); }
     } else F.stream=0;
     // --- vent ---
     if(s.vent.on&&s.vent.rate>0){
       let rate=s.vent.rate;
-      if(s.vent.pulse){ this.ventPhase=(this.ventPhase+dt/4.5)%1; rate*=this.ventPhase<0.45? smoothstep(0,0.08,this.ventPhase)*(1-smoothstep(0.35,0.45,this.ventPhase)) : 0; }
+      if(s.vent.pulse){ this.ventPhase=(this.ventPhase+dt/(s.vent.period||4.5))%1; rate*=this.ventPhase<0.45? smoothstep(0,0.08,this.ventPhase)*(1-smoothstep(0.35,0.45,this.ventPhase)) : 0; }
       this.timers.vent-=dt*rate;
       while(this.timers.vent<=0){
         this.timers.vent+=-Math.log(1-R()*0.999);
@@ -911,7 +920,7 @@ class Sim {
       const rr=90*smoothstep(0.4,1.0,H), nr=this.poisson(rr*dt);
       for(let k=0;k<nr;k++){
         const site=Math.floor(R()*16), x=clamp((site+0.5)/16+(R()-0.5)*0.03,0,1);
-        let r=this.sampleR(3.5*liq.sizeMul**0.5,0.4); if(!r) continue; r=Math.max(r,2.05e-3);
+        let r=this.sampleR(3.5*liq.sizeMul**0.5,0.4); if(!r) continue; if(r<2.05e-3){ r=2.05e-3; if(R()>=this.curveW(2.05)) continue; }
         const res=this.bubble(t+R()*dt,r,depth,x,{gain:TUNE.boilRiseGain,xi:0.1,src:'boilRise'});
         this.counters.boilRise++; this.addParticle(x,0.99,r,1,res);
       }
@@ -1027,9 +1036,9 @@ const Audio={
   async init(){
     if(this.ready||this.starting) return this.starting;
     this.starting=(async()=>{
-      const ctx=new AudioContext({latencyHint:'interactive'});
+      let ctx; try{ ctx=new AudioContext({latencyHint:'interactive',sampleRate:48000}); }catch(e){ ctx=new AudioContext({latencyHint:'interactive'}); }
       this.ctx=ctx;
-      if(ctx.state!=='running'){ try{ await ctx.resume(); }catch(e){} }
+      if(ctx.state!=='running') ctx.resume().catch(()=>{});   // never await: may stay pending without user activation
       await addWorklet(ctx);
       const node=new AudioWorkletNode(ctx,'bf-proc',{numberOfInputs:0,numberOfOutputs:4,outputChannelCount:[2,2,2,2],processorOptions:{seed:S.seed}});
       const an=ctx.createAnalyser(); an.fftSize=2048; an.smoothingTimeConstant=0; an.minDecibels=-120; an.maxDecibels=-10;
@@ -1039,7 +1048,6 @@ const Audio={
       sim.sr=ctx.sampleRate; sim.clockBase=sim.time-ctx.currentTime; sim.ev.length=0; sim.lastSent={};
       sim.emitStatic(sim.time,1);
       this.ready=true;
-      document.getElementById('unlock').classList.add('hidden');
     })();
     this.starting.catch(()=>{ this.starting=null; });
     return this.starting;
@@ -1056,7 +1064,7 @@ const tank=document.getElementById('tank'), tctx=tank.getContext('2d');
 const specC=document.getElementById('spec'), sctx=specC.getContext('2d');
 const curveC=document.getElementById('curve'), cctx=curveC.getContext('2d');
 let DPR=window.devicePixelRatio||1;
-function fitCanvas(c,ctx){ const r=c.getBoundingClientRect(); const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
+function fitCanvas(c,ctx){ DPR=window.devicePixelRatio||1; const r=c.getBoundingClientRect(); const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
   if(c.width!==w||c.height!==h){ c.width=w; c.height=h; } ctx.setTransform(DPR,0,0,DPR,0,0); return {W:r.width,H:r.height}; }
 
 function computeGeom(W,H){
@@ -1070,7 +1078,7 @@ function computeGeom(W,H){
   g.rpx=r=>c.open? clamp(r*1e3*1.8,0.8,40) : clamp(r*g.pxPerM,0.8,40);
   g.toSim=(px,py)=>{ const x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
     return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
-  g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*(g.surf-16) : g.surf+L*(g.bottom-g.surf-12); };
+  g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*Math.max(20,g.surf-16) : g.surf+L*Math.max(20,g.bottom-g.surf-12); };
   g.micX=()=>g.open? W-34 : Math.min(W-30,g.x1+34);
   return g;
 }
@@ -1226,7 +1234,7 @@ const $=id=>document.getElementById(id);
 const getK=(k)=>k.split('.').reduce((o,p)=>o[p],S);
 const setK=(k,v)=>{ const p=k.split('.'); let o=S; for(let i=0;i<p.length-1;i++) o=o[p[i]]; o[p[p.length-1]]=v; };
 const controls=[];
-function changed(){ sim.emitStatic(sim.time); }
+function changed(){ sim.emitStatic(sim.time); if(typeof auditionSrc!=='undefined'&&auditionSrc) sim.param(sim.time,PARAM.MASTER,0); }
 function el(tag,cls,html){ const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; }
 function slider(parent,o){
   const w=el('div','ctl'), row=el('div','row'), lab=el('label',null,o.label), val=el('span','val'), inp=el('input');
@@ -1336,7 +1344,7 @@ $('xfade').addEventListener('input',e=>{ S.loop.crossfade=+e.target.value; $('xf
 
 /* ---------- tank pointer ---------- */
 let micDrag=false;
-function unlock(){ if(!Audio.ready) Audio.init().catch(err=>status('Audio failed to start: '+err.message)); }
+function unlock(){ if(Audio.ctx&&Audio.ctx.state!=='running') Audio.ctx.resume().catch(()=>{}); if(!Audio.ready) Audio.init().catch(err=>status('Audio failed to start: '+err.message)); }
 $('unlock').addEventListener('pointerdown',e=>{ unlock(); });
 window.addEventListener('pointerdown',unlock,{capture:true});
 window.addEventListener('keydown',unlock,{capture:true});
@@ -1348,7 +1356,8 @@ function updateHand(p,down){
   H.x=x; H.yf=yf; H.hAbove=ha; H.sub=!s.above; H.sx=x; H.sy=yf; H.sh=ha; H.t=now;
 }
 tank.addEventListener('pointerdown',e=>{
-  const p=tankPos(e); pointer={...p,in:true}; tank.setPointerCapture(e.pointerId);
+  if(e.pointerType==='mouse'&&e.button!==0) return;
+  const p=tankPos(e); pointer={...p,in:true,down:true}; tank.setPointerCapture(e.pointerId);
   if(Math.hypot(p.x-G.micX(),p.y-G.micY())<16){ micDrag=true; return; }
   const s=G.toSim(p.x,p.y);
   if(S.tool==='bubble'){ sim.toolBubble(s.x,s.above?0.002:Math.max(0.002,s.yf),S.bubbleR); }
@@ -1358,16 +1367,17 @@ tank.addEventListener('pointerdown',e=>{
   else if(S.tool==='hand'){ const H=sim.hand; H.down=true; H.moved=false; H.speed=0; H.t=0; updateHand(p,true); H.wasSub=H.sub; }
 });
 tank.addEventListener('pointermove',e=>{
-  const p=tankPos(e); pointer={...p,in:true};
-  if(micDrag){ const g=G; let L; if(p.y<g.surf) L=-(g.surf-p.y)/(g.surf-16); else L=(p.y-g.surf)/(g.bottom-g.surf-12); S.listener=clamp(L,-1,1); changed(); controls.forEach(c=>c.sync()); return; }
+  const p=tankPos(e); pointer={...p,in:true,down:pointer.down};
+  if(micDrag){ const g=G; let L; if(p.y<g.surf) L=-(g.surf-p.y)/Math.max(20,g.surf-16); else L=(p.y-g.surf)/Math.max(20,g.bottom-g.surf-12); S.listener=clamp(L,-1,1); changed(); controls.forEach(c=>c.sync()); return; }
   const s=G.toSim(p.x,p.y), F=sim.faucet;
   if(S.tool==='faucet'){ if(!F.latched||e.buttons){ F.x=s.x; F.h=s.above?Math.max(0.005,s.hAbove):0.005; }
     if(e.pointerType==='pen'&&e.pressure>0&&e.buttons){ S.faucet.flow=e.pressure; } }
   if(S.tool==='hand'&&sim.hand.down) updateHand(p,false);
 });
-const endPointer=e=>{ micDrag=false; const F=sim.faucet; if(!F.latched) F.active=false; sim.hand.down=false; };
+const endPointer=e=>{ micDrag=false; pointer.down=false; const F=sim.faucet; if(!F.latched) F.active=false; sim.hand.down=false; };
 tank.addEventListener('pointerup',endPointer); tank.addEventListener('pointercancel',endPointer);
 tank.addEventListener('pointerleave',()=>{ pointer.in=false; });
+tank.addEventListener('contextmenu',e=>e.preventDefault());
 tank.addEventListener('pointerenter',()=>{ pointer.in=true; });
 tank.addEventListener('wheel',e=>{ e.preventDefault(); const d=-Math.sign(e.deltaY);
   if(S.tool==='bubble'){ S.bubbleR=clamp(S.bubbleR*Math.pow(1.08,d),0.25,10); }
@@ -1401,16 +1411,26 @@ function readouts(){
   const d=sim.liquidDepth(); $('roDepth').textContent=d<1?(d*100).toFixed(1)+' cm':d.toFixed(2)+' m';
   const gr=st.master>0?20*Math.log10(Math.max(1e-6,st.gain)/st.master):0; $('roGain').textContent=(gr>-0.05?'0.0':gr.toFixed(1))+' dB';
   const pk=st.peak||0, db=pk>0?20*Math.log10(pk):-90; document.querySelector('#meter i').style.width=clamp((db+48)/48*100,0,100)+'%';
+  const vf=Audio.ready?st.voices/1024:0; document.querySelector('#vmeter i').style.width=(vf*100)+'%'; $('vmeterVal').textContent=Audio.ready?`${st.voices}+${st.noise}`:'—';
+  if(st.load!=null){ document.querySelector('#cmeter i').style.width=clamp(st.load*100,0,100)+'%'; $('cmeterVal').textContent=Math.round(st.load*100)+' %'+(st.measured?'':' (est.)'); }
   if(!sim.cont().open&&Math.abs(S.fill-sim.fill)>0.004){ S.fill=sim.fill; fillCtl.sync(); }
 }
 
 /* ---------- main loop ---------- */
 let lastUI=0;
-function frame(){
-  const target=Audio.ready? Audio.ctx.currentTime+sim.clockBase : (performance.now()-perf0)/1000;
+function tick(){
+  const running=Audio.ready&&Audio.ctx.state==='running';
+  const target=running? Audio.ctx.currentTime+sim.clockBase : Audio.ready? sim.time : (performance.now()-perf0)/1000;
   if(target-sim.time>0.5) sim.time=target-0.02;
-  let n=0; while(sim.time+PHYS.DT<=target&&n<60){ sim.step(PHYS.DT); n++; }
+  // keep the faucet nozzle under a still cursor while the surface moves
+  const F=sim.faucet; if(G&&S.tool==='faucet'&&pointer.in&&(!F.latched||pointer.down)){ const p=G.toSim(pointer.x,pointer.y); F.x=p.x; F.h=p.above?Math.max(0.005,p.hAbove):0.005; }
+  let n=0; while(sim.time+PHYS.DT<=target&&n<120){ sim.step(PHYS.DT); n++; }
   Audio.flush();
+  document.getElementById('unlock').classList.toggle('hidden',running);
+}
+setInterval(tick,15);   // sim runs on a timer, not rAF, so ambient sources keep going in a background tab
+function frame(){
+  tick();
   drawTank(); drawSpec(); drawCurve();
   const now=performance.now(); if(now-lastUI>100){ lastUI=now; hud(); readouts(); if(Audio.rec) $('recTime').textContent=fmtTime((now-Audio.rec.t0)/1000); }
   requestAnimationFrame(frame);
@@ -1477,7 +1497,10 @@ async function renderOffline(opts){
 /** Seamless loop: render preroll + N + X, crossfade the tail onto the head (equal power). */
 async function renderLoop(o={}){
   const seconds=o.seconds||S.loop.seconds, X=o.crossfade!=null?o.crossfade:S.loop.crossfade, pre=o.preroll!=null?o.preroll:4, sr=o.sr||48000;
-  const r=await renderOffline({seconds:pre+seconds+X+0.05,settings:o.settings||S,seed:o.seed||S.seed,sr});
+  const set=clone(o.settings||S);
+  // periodic sources must divide the loop length, or the seam breaks their rhythm
+  if(set.vent&&set.vent.pulse){ const p=set.vent.period||4.5; set.vent.period=seconds/Math.max(1,Math.round(seconds/p)); }
+  const r=await renderOffline({seconds:pre+seconds+X+0.05,settings:set,seed:o.seed||S.seed,sr});
   const P=Math.round(pre*sr), N=Math.round(seconds*sr), XN=Math.round(X*sr);
   const out={sr,renderSeconds:r.renderSeconds};
   STEMS.forEach((name,k)=>{ out[name]=[0,1].map(c=>{ const src=r.ch[2*k+c], a=new Float32Array(N);
@@ -1489,21 +1512,21 @@ async function renderLoop(o={}){
 let lastLoop=null, auditionSrc=null;
 $('exportBtn').addEventListener('click',async()=>{
   const btn=$('exportBtn'); btn.disabled=true; status(`Rendering ${S.loop.seconds} s loop offline…`);
+  const secs=S.loop.seconds, xf=S.loop.crossfade, seed=S.seed, base=`bubblefoundry_${safeName(S._preset)}_${secs}s`, stems=$('stems').checked;
   try{
-    const r=await renderLoop({}); lastLoop=r;
+    const r=await renderLoop({seconds:secs,crossfade:xf,seed,settings:clone(S)}); lastLoop=r;
     $('exports').innerHTML='';
-    const base=`bubblefoundry_${safeName(S._preset)}_${S.loop.seconds}s`;
-    for(let k=0;k<($('stems').checked?4:1);k++){ const nm=STEMS[k]; addLink(new Blob([encodeWav(r[nm],48000)],{type:'audio/wav'}),`${base}_${nm}.wav`); }
-    status(`Loop ready: ${S.loop.seconds} s, ${S.loop.crossfade.toFixed(1)} s seam crossfade, seed ${S.seed}, rendered in ${r.renderSeconds.toFixed(1)} s. Click a file to download.`);
+    for(let k=0;k<(stems?4:1);k++){ const nm=STEMS[k]; addLink(new Blob([encodeWav(r[nm],48000)],{type:'audio/wav'}),`${base}_${nm}.wav`); }
+    status(`Loop ready: ${secs} s, ${xf.toFixed(1)} s seam crossfade, seed ${seed}, rendered in ${r.renderSeconds.toFixed(1)} s. Click a file to download.`);
     $('auditionBtn').disabled=false;
   }catch(err){ status('Export failed: '+err.message); console.error(err); }
   btn.disabled=false;
 });
 $('auditionBtn').addEventListener('click',async()=>{
-  if(auditionSrc){ auditionSrc.stop(); auditionSrc=null; $('auditionBtn').textContent='▶ Audition'; return; }
+  if(auditionSrc){ auditionSrc.stop(); auditionSrc=null; $('auditionBtn').textContent='▶ Audition'; sim.param(sim.time,PARAM.MASTER,S.master); return; }
   if(!lastLoop) return; await Audio.init();
   const ctx=Audio.ctx, b=ctx.createBuffer(2,lastLoop.mix[0].length,48000); b.copyToChannel(lastLoop.mix[0],0); b.copyToChannel(lastLoop.mix[1],1);
-  const src=ctx.createBufferSource(); src.buffer=b; src.loop=true; src.connect(Audio.analyser); src.start(); auditionSrc=src; $('auditionBtn').textContent='■ Stop audition';
+  const src=ctx.createBufferSource(); src.buffer=b; src.loop=true; src.connect(Audio.analyser); src.start(); auditionSrc=src; sim.param(sim.time,PARAM.MASTER,0); // live engine muted while auditioning $('auditionBtn').textContent='■ Stop audition';
   status('Auditioning the exported loop on repeat — listen across the seam.');
 });
 

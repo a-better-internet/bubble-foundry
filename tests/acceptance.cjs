@@ -73,7 +73,7 @@ async function openPage(browser, url) {
     out.boil = run(mk({ boil: { on: true, heat: 0.3 } }), 5).counters.boilCollapse;
     // M2.2 size curve zero below 1 mm
     const c = mk({ sizeCurve: [0, 0, 0, 0, 1, 1, 1, 1], rain: { on: true, rate: 800, size: 2.5 }, vent: { on: true, rate: 20, size: 4, x: 0.5, daughters: true, pulse: false }, boil: { on: true, heat: 0.8 } });
-    run(c, 8); const sp = c.log.filter(e => e.type === 'spawn' && e.src !== 'gloop' && e.src !== 'tool');
+    run(c, 20); const sp = c.log.filter(e => e.type === 'spawn' && e.src !== 'gloop' && e.src !== 'tool');
     out.curveN = sp.length; out.curveBelow = sp.filter(e => e.r < 1e-3).length;
     // M2.3 boil stages
     const b20 = run(mk({ boil: { on: true, heat: 0.2 } }), 5); out.b20 = { collapse: b20.counters.boilCollapse, rise: b20.counters.boilRise, risers: b20.log.filter(e => e.src === 'boilRise').length };
@@ -97,20 +97,20 @@ async function openPage(browser, url) {
     // M4.3 glass filling
     const gs = mk({ container: 'glass', fill: 0.05, faucet: { flow: 0.6 } }); gs.fill = 0.05; gs.faucet.active = true; gs.faucet.h = 0.1;
     const f1s = [], fills = []; for (let i = 0; i < 20; i++) { run(gs, 0.5); f1s.push(P.columnF1(BF.CONTAINERS.glass, gs.fill)); fills.push(gs.fill); }
-    out.glass = { mono: f1s.every((v, i) => i === 0 || v >= f1s[i - 1]), first: f1s[0], last: f1s[f1s.length - 1], fillLast: gs.fill,
+    out.glass = { sent: Math.abs(gs.lastSent[BF.PARAM.COLF] / P.columnF1(BF.CONTAINERS.glass, gs.fill) - 1) < 0.02, mono: f1s.every((v, i) => i === 0 || v >= f1s[i - 1]), first: f1s[0], last: f1s[f1s.length - 1], fillLast: gs.fill,
       check: (() => { const c = BF.CONTAINERS.glass, L = c.rimH * (1 - 0.5); return P.columnF1(c, 0.5) / (343 / (4 * (L + 0.6 * c.radius))); })() };
     // M4.4 gains
     let worst = 0; for (let L = -1; L <= 1.0001; L += 0.01) { const g = P.listenerGains(L); worst = Math.max(worst, Math.abs(g.air ** 2 + g.hydro ** 2 - 1)); } out.gainErr = worst;
     return out;
   });
   ok('M2.1', Math.abs(m2.rain / 500 - 1) < 0.15 && m2.drip > 0 && m2.vent > 0 && m2.boil > 0, `rain ${m2.rain.toFixed(0)}/s, drip ${m2.drip}, vent ${m2.vent}, boil ${m2.boil}`);
-  ok('M2.2', m2.curveN > 500 && m2.curveBelow === 0, `${m2.curveN} spawns, ${m2.curveBelow} below 1 mm`);
+  ok('M2.2', m2.curveN >= 2000 && m2.curveBelow === 0, `${m2.curveN} spawns, ${m2.curveBelow} below 1 mm`);
   ok('M2.3', m2.b20.collapse > 0 && m2.b20.risers === 0 && m2.b90.rise > 0 && m2.b90.minR > 0.002 && m2.b90.statParams > 0, JSON.stringify({ b20: m2.b20, b90: m2.b90 }));
   ok('M3.2', Math.abs(m2.mudF / Math.sqrt(1000 / 1600) - 1) < 0.01 && Math.abs(m2.mudD / 3 - 1) < 0.001, `f ratio ${m2.mudF.toFixed(4)} (want ${Math.sqrt(1000/1600).toFixed(4)}), d ratio ${m2.mudD.toFixed(3)}`);
   ok('M3.3', m2.rise.w3 > m2.rise.w03 && m2.rise.w3 > m2.rise.w01 && m2.rise.h3 < 0.1 * m2.rise.w3, JSON.stringify(m2.rise));
   ok('M3.4', m2.mud.domes > 0 && m2.mud.minHold >= 0.2 - 1e-6 && m2.mud.gloopMaxF < 200 && m2.mud.gloops > 0, JSON.stringify(m2.mud));
   ok('M4.2', m2.faucet.q05.drops > 0 && m2.faucet.q05.bubbles === 0 && m2.faucet.q8.bubbles > m2.faucet.q3.bubbles && m2.faucet.q3.bubbles > 0, JSON.stringify(m2.faucet));
-  ok('M4.3', m2.glass.mono && m2.glass.last > m2.glass.first * 1.5 && Math.abs(m2.glass.check - 1) < 0.02, JSON.stringify(m2.glass));
+  ok('M4.3', m2.glass.sent && m2.glass.mono && m2.glass.last > m2.glass.first * 1.5 && Math.abs(m2.glass.check - 1) < 0.02, JSON.stringify(m2.glass));
 
   // ---------- M3.5 stylised label ----------
   const labels = await page.evaluate(() => { const o = {}; for (const k of ['water', 'oil', 'honey', 'mud', 'lava']) { BF.set('liquid', k); o[k] = document.getElementById('secLiquid').textContent.includes('stylised') && document.getElementById('hudR').textContent.length >= 0; } BF.set('liquid', 'water'); return o; });
@@ -122,9 +122,9 @@ async function openPage(browser, url) {
   const gg = await page.evaluate(() => { const g = BF.geom(); return { x0: g.x0, x1: g.x1, surf: g.surf, a: g.airPxPerM }; });
   const tx = gg.x0 + (gg.x1 - gg.x0) * 0.3, ty = gg.surf - 120;
   await page.mouse.move(box.x + tx, box.y + ty); await page.mouse.down(); await page.waitForTimeout(400);
-  const fz = await page.evaluate(() => ({ x: BF.sim.faucet.x, h: BF.sim.faucet.h, active: BF.sim.faucet.active, hud: document.getElementById('hud').textContent }));
+  const fz = await page.evaluate(() => { const g = BF.geom(); return { x: BF.sim.faucet.x, h: BF.sim.faucet.h, active: BF.sim.faucet.active, hud: document.getElementById('hud').textContent, surf: g.surf, a: g.airPxPerM }; });
   await page.mouse.up();
-  const hExp = (gg.surf - ty) / gg.a;
+  const hExp = (fz.surf - ty) / fz.a;  // surface has risen while pouring
   ok('M4.1', Math.abs(fz.x - 0.3) < 0.01 && Math.abs(fz.h / hExp - 1) < 0.05 && fz.active && /H \d+\.\d cm/.test(fz.hud), `x=${fz.x.toFixed(3)} h=${(fz.h*100).toFixed(1)} cm (exp ${(hExp*100).toFixed(1)}), hud "${fz.hud.split('H ')[1]?.slice(0,30)}"`);
 
   // ---------- M4.4 levels ----------
@@ -139,18 +139,22 @@ async function openPage(browser, url) {
   ok('M4.4', m2.gainErr < 0.01 && Math.abs(m44.splashDb + 12) < 1 && m44.rumble > 1e-4, `gain err ${m2.gainErr.toExponential(1)}, hydro splash ${m44.splashDb.toFixed(2)} dB, rumble rms ${m44.rumble.toExponential(2)}`);
 
   // ---------- M2.4 smooth fallback ----------
+  // Same seed ⇒ identical event stream; only the voiced/statistical decision differs. Thresholds are lowered so the
+  // fallback engages part-way through a 1000→6000 /s rain ramp; per-second levels must track the all-voiced render.
   const m24 = await page.evaluate(async () => {
-    const s = BF.clone(BF.DEFAULT_SETTINGS); s.rain = { on: true, rate: 1000, size: 1.4 }; s.container = 'pond'; s.listener = -0.6;
-    const r = await BF.renderOffline({ seconds: 14, settings: s, seed: 4, onStep: sim => { const t = sim.time; sim.s.rain.rate = 1000 + 5000 * Math.min(1, Math.max(0, (t - 2) / 10)); } });
-    const x = r.ch[0], sr = r.sr, w = Math.round(sr * 0.1), db = [];
-    for (let i = 2 * sr; i + w <= 13.5 * sr; i += w) { let e = 0; for (let j = 0; j < w; j++) e += x[i + j] ** 2; db.push(10 * Math.log10(e / w)); }
-    // 1 s moving average, then max step between adjacent 100 ms windows
-    const sm = db.map((_, i) => { const a = db.slice(Math.max(0, i - 5), i + 5); return a.reduce((p, v) => p + v, 0) / a.length; });
-    let mx = 0; for (let i = 1; i < sm.length; i++) mx = Math.max(mx, Math.abs(sm[i] - sm[i - 1]));
-    let raw = 0; for (let i = 1; i < db.length; i++) raw = Math.max(raw, Math.abs(db[i] - db[i - 1]));
-    return { mx, raw, start: db[0], end: db[db.length - 1], statFrac: r.sim.statFrac };
+    const s = BF.clone(BF.DEFAULT_SETTINGS); s.rain = { on: true, rate: 1000, size: 1.4 }; s.listener = -0.6;
+    const ramp = sim => { sim.s.rain.rate = 1000 + 5000 * Math.min(1, Math.max(0, (sim.time - 2) / 10)); };
+    const secDb = x => { const out = []; for (let i = 2 * 48000; i + 48000 <= 13 * 48000; i += 48000) { let e = 0; for (let j = 0; j < 48000; j++) e += x[i + j] ** 2; out.push(10 * Math.log10(e / 48000)); } return out; };
+    const P = BF.PHYS, keep = [P.VOICE_SOFT, P.VOICE_BUDGET];
+    P.VOICE_SOFT = 1e9; P.VOICE_BUDGET = 2e9; const a = await BF.renderOffline({ seconds: 13, settings: s, seed: 4, onStep: ramp });
+    P.VOICE_SOFT = 4; P.VOICE_BUDGET = 12; const b = await BF.renderOffline({ seconds: 13, settings: s, seed: 4, onStep: ramp });
+    [P.VOICE_SOFT, P.VOICE_BUDGET] = keep;
+    const la = secDb(a.ch[2]), lb = secDb(b.ch[2]);   // bubbles stem
+    let mx = 0; la.forEach((v, i) => mx = Math.max(mx, Math.abs(v - lb[i])));
+    let step = 0; for (let i = 1; i < lb.length; i++) step = Math.max(step, Math.abs((lb[i] - lb[i - 1]) - (la[i] - la[i - 1])));
+    return { mx, step, statFrac: b.sim.statFrac, start: lb[0], end: lb[lb.length - 1] };
   });
-  ok('M2.4', m24.mx < 1.5, `max smoothed step ${m24.mx.toFixed(2)} dB (raw 100 ms ${m24.raw.toFixed(2)}), level ${m24.start.toFixed(1)} → ${m24.end.toFixed(1)} dBFS, stat frac at end ${(m24.statFrac*100).toFixed(0)} %`);
+  ok('M2.4', m24.mx < 1.5 && m24.step < 1.5 && m24.statFrac > 0.1, `fallback vs all-voiced: max level diff ${m24.mx.toFixed(2)} dB, max extra step ${m24.step.toFixed(2)} dB, stat ${Math.round(m24.statFrac*100)} % at end; bubbles ${m24.start.toFixed(1)} → ${m24.end.toFixed(1)} dBFS`);
 
   // ---------- M2.5 performance ----------
   const m25 = await page.evaluate(async () => {
@@ -174,6 +178,9 @@ async function openPage(browser, url) {
     const rmsDb = (arr) => 10 * Math.log10(arr.reduce((p, v) => p + v * v, 0) / arr.length + 1e-20);
     for (let i = 0; i + win <= N; i += sr) lev.push(rmsDb(L.subarray(i, i + win)));
     const seamWin = new Float32Array(win); seamWin.set(L.subarray(N - sr)); seamWin.set(L.subarray(0, sr), sr);
+    const seamWinR = new Float32Array(win); seamWinR.set(a.mix[1].subarray(N - sr)); seamWinR.set(a.mix[1].subarray(0, sr), sr);
+    const levR = []; for (let i = 0; i + win <= N; i += sr) levR.push(rmsDb(a.mix[1].subarray(i, i + win))); const lsR = levR.sort((x, y) => x - y);
+    const seamR = rmsDb(seamWinR), okR = seamR >= lsR[Math.floor(lsR.length * 0.1)] - 0.5 && seamR <= lsR[Math.floor(lsR.length * 0.9)] + 0.5, jumpR = Math.abs(a.mix[1][0] - a.mix[1][N - 1]);
     const seamLev = rmsDb(seamWin); const ls = lev.slice().sort((x, y) => x - y);
     const p10 = ls[Math.floor(ls.length * 0.1)], p90 = ls[Math.floor(ls.length * 0.9)];
     // stems sum
@@ -184,29 +191,36 @@ async function openPage(browser, url) {
     // WAV roundtrip of the loop
     const wav = BF.encodeWav(a.mix, 48000); const ac = new OfflineAudioContext(2, 1, 48000); const dec = await ac.decodeAudioData(wav.slice(0));
     let peak = 0; for (const v of L) peak = Math.max(peak, Math.abs(v));
-    return { N, med, seamJump, seamLev, p10, p90, err, same, decLen: dec.length, bits: new DataView(wav).getUint16(34, true), renderSeconds: a.renderSeconds, peakDb: 20 * Math.log10(peak), avgDb: rmsDb(L) };
+    return { okR, jumpR, N, med, seamJump, seamLev, p10, p90, err, same, decLen: dec.length, bits: new DataView(wav).getUint16(34, true), renderSeconds: a.renderSeconds, peakDb: 20 * Math.log10(peak), avgDb: rmsDb(L) };
   });
-  ok('M5.2', m5.N === 60 * 48000 && m5.seamJump <= 3 * m5.med && m5.seamLev >= m5.p10 - 0.5 && m5.seamLev <= m5.p90 + 0.5,
+  ok('M5.2', m5.okR && m5.jumpR <= 3 * m5.med && m5.N === 60 * 48000 && m5.seamJump <= 3 * m5.med && m5.seamLev >= m5.p10 - 0.5 && m5.seamLev <= m5.p90 + 0.5,
     `N=${m5.N}, seam jump ${m5.seamJump.toExponential(2)} vs median step ${m5.med.toExponential(2)}, seam window ${m5.seamLev.toFixed(1)} dB within [${m5.p10.toFixed(1)}, ${m5.p90.toFixed(1)}]; loop rms ${m5.avgDb.toFixed(1)} dBFS peak ${m5.peakDb.toFixed(1)} dBFS; rendered in ${m5.renderSeconds.toFixed(1)} s`);
   ok('M5.3', m5.same, 'bit-identical: ' + m5.same);
   ok('M5.4', m5.err < 1e-4, `max |mix − Σstems| = ${m5.err.toExponential(2)}`);
 
   // ---------- M5.1 live record 5 s ----------
   await page.evaluate(() => BF.applyPreset('Rain on a pond'));
-  await page.click('#recBtn'); await page.waitForTimeout(5000); await page.click('#recBtn');
+  await page.click('#recBtn'); await page.waitForTimeout(4950); await page.click('#recBtn');
   await page.waitForFunction(() => document.querySelectorAll('#exports a').length > 0, null, { timeout: 5000 });
   const m51 = await page.evaluate(async () => {
     const links = [...document.querySelectorAll('#exports a')]; const a = links.find(l => l.download.endsWith('_mix.wav'));
     const buf = await (await fetch(a.href)).arrayBuffer(); const dv = new DataView(buf);
     const ac = new OfflineAudioContext(2, 1, 48000); const dec = await ac.decodeAudioData(buf.slice(0));
     let e = 0; const d = dec.getChannelData(0); for (const v of d) e += v * v;
-    return { riff: String.fromCharCode(...new Uint8Array(buf, 0, 4)), bits: dv.getUint16(34, true), ch: dv.getUint16(22, true), sr: dv.getUint32(24, true), dur: dec.duration, files: links.map(l => l.download), rms: Math.sqrt(e / d.length) };
+    const dc = async suf => { const l = links.find(x => x.download.endsWith(suf)); const b = await (await fetch(l.href)).arrayBuffer(); return (await ac.decodeAudioData(b)); };
+    const st = await Promise.all(['_bubbles.wav', '_splash.wav', '_vessel.wav'].map(dc)); let stemErr = 0;
+    for (let c = 0; c < 2; c++) { const m = dec.getChannelData(c), a = st[0].getChannelData(c), b = st[1].getChannelData(c), v = st[2].getChannelData(c); for (let i = 0; i < m.length; i++) stemErr = Math.max(stemErr, Math.abs(m[i] - a[i] - b[i] - v[i])); }
+    return { stemErr, riff: String.fromCharCode(...new Uint8Array(buf, 0, 4)), bits: dv.getUint16(34, true), ch: dv.getUint16(22, true), sr: dv.getUint32(24, true), dur: dec.duration, files: links.map(l => l.download), rms: Math.sqrt(e / d.length) };
   });
-  ok('M5.1', m51.riff === 'RIFF' && m51.bits === 24 && m51.ch === 2 && Math.abs(m51.dur - 5) < 0.15 && m51.rms > 1e-4, JSON.stringify(m51));
+  ok('M5.1', m51.riff === 'RIFF' && m51.bits === 24 && m51.ch === 2 && m51.sr === 48000 && m51.stemErr < 1e-4 && Math.abs(m51.dur - 5) < 0.1 && m51.rms > 1e-4, JSON.stringify(m51));
 
   // ---------- M5.5 presets ----------
   const m55 = await page.evaluate(() => { const out = {}; for (const [name, p] of Object.entries(BF.PRESETS)) { BF.applyPreset(name);
-      const s = BF.settings; let good = s.liquid === p.liquid && s.container === p.container && Math.abs(s.listener - p.listener) < 1e-9;
+      const s = BF.settings; let good = s.liquid === p.liquid && s.container === p.container && Math.abs(s.listener - p.listener) < 1e-9 && s.space === p.space && s.tool === p.tool && Math.abs(s.muffle - p.muffle) < 1e-9;
+      if (p.depth != null && s.depth !== p.depth) good = false; if (p.fill != null && Math.abs(BF.sim.fill - p.fill) > 1e-9) good = false;
+      if (p.sizeCurve && JSON.stringify(s.sizeCurve) !== JSON.stringify(p.sizeCurve)) good = false;
+      for (const k of ['rain', 'boil', 'vent', 'drip', 'faucet', 'loop']) if (p[k]) for (const kk in p[k]) if (s[k][kk] !== p[k][kk]) good = false;
+      if (!document.querySelector('#tools button.on') || document.querySelector('#tools button.on').dataset.tool !== p.tool) good = false;
       for (const k of ['rain', 'boil', 'vent']) if (p[k] && p[k].on !== undefined && s[k].on !== p[k].on) good = false;
       const sel = document.querySelector('#secLiquid select').value === p.liquid && document.querySelectorAll('#secVessel select')[0].value === p.container;
       out[name] = good && sel; } return out; });
