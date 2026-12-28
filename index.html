@@ -30,6 +30,7 @@ header .sp{flex:1}
 .panel{background:var(--panel);overflow-y:auto;overflow-x:hidden;padding:8px 12px 16px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 #center{position:relative;background:#0a141b;min-width:0;min-height:0}
 #tank{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#tankgl{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 #bottom{grid-column:1/4;display:grid;grid-template-columns:minmax(0,1fr) 560px;gap:1px;background:var(--border);min-height:0}
 #specWrap{position:relative;background:#081016;min-width:0}
 #spec{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -125,6 +126,7 @@ button.rec.on{background:var(--bad);border-color:var(--bad);color:#fff}
   </aside>
 
   <main id="center">
+    <canvas id="tankgl"></canvas>
     <canvas id="tank"></canvas>
     <div id="hud"></div>
     <div id="hudR"></div>
@@ -610,8 +612,9 @@ const CONTAINERS = {
   glass: { name:'Glass',         rimH:0.15, radius:0.035, viewH:0.27, widthScale:1.7, widthM:0.07, modes:[1250,2900,5100], bodyGain:0.05, column:1.2 },
   pot:   { name:'Metal pot',     rimH:0.20, radius:0.11,  viewH:0.36, widthScale:1.0, widthM:0.22, modes:[420,1180,2650],  bodyGain:0.06, column:0.8 },
   tub:   { name:'Porcelain tub', rimH:0.50, radius:0.70,  viewH:0.85, widthScale:1.0, widthM:1.4,  modes:[180,520,1300],   bodyGain:0.04, column:0.3 },
-  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.95, defDepth:1.5 },
-  ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10 },
+  // open water: minD/maxD = depth slider range in m. The pond's water level rises in its basin; the ocean's seabed moves.
+  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.93, defDepth:1.5, minD:0.05, maxD:1.6 },
+  ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10,  minD:0.5,  maxD:30 },
 };
 
 const SPACES = { none:{name:'None',mix:0,rt:1,damp:0.3}, room:{name:'Room',mix:0.18,rt:0.55,damp:0.35}, cave:{name:'Cave',mix:0.42,rt:3.2,damp:0.55} }; // [tune]
@@ -1069,14 +1072,22 @@ function fitCanvas(c,ctx){ DPR=window.devicePixelRatio||1; const r=c.getBounding
 
 function computeGeom(W,H){
   const c=sim.cont(), g={W,H,open:!!c.open,c};
-  if(c.open){ g.surf=H*c.surf; g.bottom=H*c.bottom; g.x0=c===CONTAINERS.pond?W*0.05:0; g.x1=c===CONTAINERS.pond?W*0.95:W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
-  else { const pad=H*0.06; g.pxPerM=(H-2*pad)/c.viewH; let w=2*c.radius*g.pxPerM*c.widthScale; w=Math.min(w,W*0.9);
-    g.x0=(W-w)/2; g.x1=g.x0+w; g.bottom=H-pad; g.rim=g.bottom-c.rimH*g.pxPerM; g.surf=g.bottom-sim.fill*c.rimH*g.pxPerM; g.airPxPerM=g.pxPerM; }
-  g.toX=x=>g.x0+x*(g.x1-g.x0);
+  if(c===CONTAINERS.pond){ // a basin cut into the ground: the water level follows the depth setting
+    const yTop=H*0.30, yB=H*c.bottom, cx=W/2, hwT=W*0.45, hwB=W*0.17, f=clamp(sim.s.depth/c.maxD,0.02,1);
+    g.surf=yB-f*(yB-yTop); g.bottom=yB; const hw=hwB+(hwT-hwB)*Math.pow(clamp((yB-g.surf)/(yB-yTop),0,1),0.55);
+    g.x0=cx-hw; g.x1=cx+hw; g.pond={cx,yTop,yB,hwT,hwB}; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
+  else if(c.open){ // open ocean: the seabed rises into view as the depth gets shallower (log scale)
+    g.surf=H*c.surf; const f=clamp(Math.log(sim.s.depth/c.minD)/Math.log(c.maxD/c.minD),0,1);
+    g.bottom=g.surf+(H-g.surf)*(0.22+0.78*f); g.x0=0; g.x1=W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
+  else { const pad=H*0.07, padB=H*0.13; g.pxPerM=(H-pad-padB)/c.viewH; let w=2*c.radius*g.pxPerM*c.widthScale; w=Math.min(w,W*0.84);
+    g.x0=(W-w)/2; g.x1=g.x0+w; g.bottom=H-padB; g.rim=g.bottom-c.rimH*g.pxPerM; g.surf=g.bottom-sim.fill*c.rimH*g.pxPerM; g.airPxPerM=g.pxPerM; }
+  const hwAt=y=>{ const P=g.pond; return P.hwB+(P.hwT-P.hwB)*Math.pow(clamp((P.yB-y)/(P.yB-P.yTop),0,1),0.55); };
+  g.toX=(x,yf)=>{ if(g.pond&&yf>0){ const y=g.surf+yf*(g.bottom-g.surf), hw=Math.max(4,hwAt(y)-6); return g.pond.cx+(x-0.5)*2*hw; } return g.x0+x*(g.x1-g.x0); };
   g.toY=yf=>g.surf+yf*(g.bottom-g.surf);
   g.airY=h=>g.surf-h*g.airPxPerM;
   g.rpx=r=>c.open? clamp(r*1e3*1.8,0.8,40) : clamp(r*g.pxPerM,0.8,40);
-  g.toSim=(px,py)=>{ const x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
+  g.toSim=(px,py)=>{ let x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(g.pond&&py>g.surf){ const hw=Math.max(4,hwAt(Math.min(py,g.bottom))-6); x=clamp((px-g.pond.cx)/(2*hw)+0.5,0,1); }
+    if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
     return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
   g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*Math.max(20,g.surf-16) : g.surf+L*Math.max(20,g.bottom-g.surf-12); };
   g.micX=()=>g.open? W-34 : Math.min(W-30,g.x1+34);
@@ -1089,10 +1100,10 @@ let G=null, pointer={x:-1,y:-1,in:false};
    c2/damp: surface wave speed² and damping per substep, so viscous liquids carry slow, heavy waves.
    caust/shafts: underwater light. menis: meniscus height at walls, px. All values are visual [tune]. */
 const LOOK = {
-  water: { top:[86,176,222], deep:[5,28,56],  aTop:0.50, aDeep:0.93, c2:0.32, damp:0.016, caust:1.0, shafts:1.0, specks:'dust',     nSpecks:90,  mirror:1.0,  menis:4, grain:0,    foam:[236,248,255], line:'rgba(214,240,255,0.9)' },
-  salt:  { top:[70,168,188], deep:[3,32,50],  aTop:0.55, aDeep:0.95, c2:0.32, damp:0.015, caust:0.9, shafts:1.1, specks:'plankton', nSpecks:130, mirror:1.0,  menis:4, grain:0,    foam:[232,250,248], line:'rgba(210,245,245,0.9)' },
-  oil:   { top:[240,200,84], deep:[92,54,6],  aTop:0.62, aDeep:0.95, c2:0.22, damp:0.045, caust:0.7, shafts:0.6, specks:'droplet',  nSpecks:46,  mirror:0.85, menis:3, grain:0.03, foam:[255,238,176], line:'rgba(255,236,170,0.9)' },
-  honey: { top:[255,190,58], deep:[124,48,4], aTop:0.85, aDeep:0.98, c2:0.10, damp:0.13,  caust:0.45,shafts:0.5, specks:'micro',    nSpecks:70,  mirror:0.6,  menis:7, grain:0.05, foam:[255,228,150], line:'rgba(255,224,140,0.95)' },
+  water: { top:[86,176,222], deep:[5,28,56],  aTop:0.50, aDeep:0.93, c2:0.32, damp:0.016, caust:1.0, shafts:0, specks:'dust',     nSpecks:90,  mirror:1.0,  menis:4, grain:0,    foam:[236,248,255], line:'rgba(214,240,255,0.9)' },
+  salt:  { top:[70,168,188], deep:[3,32,50],  aTop:0.55, aDeep:0.95, c2:0.32, damp:0.015, caust:0.9, shafts:0, specks:'plankton', nSpecks:130, mirror:1.0,  menis:4, grain:0,    foam:[232,250,248], line:'rgba(210,245,245,0.9)' },
+  oil:   { top:[240,200,84], deep:[92,54,6],  aTop:0.62, aDeep:0.95, c2:0.22, damp:0.045, caust:0.7, shafts:0, specks:'droplet',  nSpecks:46,  mirror:0.85, menis:3, grain:0.03, foam:[255,238,176], line:'rgba(255,236,170,0.9)' },
+  honey: { top:[255,190,58], deep:[124,48,4], aTop:0.85, aDeep:0.98, c2:0.10, damp:0.13,  caust:0.45,shafts:0, specks:'micro',    nSpecks:70,  mirror:0.6,  menis:7, grain:0.05, foam:[255,228,150], line:'rgba(255,224,140,0.95)' },
   mud:   { top:[116,93,62], deep:[24,17,10],  aTop:0.97, aDeep:1.0,  c2:0.12, damp:0.09,  caust:0,   shafts:0,   specks:'sediment', nSpecks:220, mirror:0.4,  menis:2, grain:0.12, foam:[150,128,96],  line:'rgba(205,180,135,0.75)' },
   lava:  { top:[255,182,70], deep:[136,16,0], aTop:1.0,  aDeep:1.0,  c2:0.07, damp:0.11,  caust:0,   shafts:0,   specks:'ember',    nSpecks:60,  mirror:0,    menis:0, grain:0.08, foam:[50,26,18],    line:'rgba(255,222,130,0.95)', glow:true },
 };
@@ -1174,7 +1185,7 @@ function specksUpdate(look,dt,g){
 function specksDraw(ctx,look,g,t){
   const kind=look.specks, dep=g.bottom-g.surf;
   for(const p of FX.specks){
-    const x=g.x0+p.x*(g.x1-g.x0), y=g.surf+p.y*dep;
+    const x=g.toX(p.x,p.y), y=g.surf+p.y*dep;
     if(kind==='dust'||kind==='plankton'){ const tw=Math.pow(Math.max(0,Math.sin(t*1.3+p.ph*3)),10); const a=0.10+0.12*(1-p.y)+0.55*tw*(1-p.y);
       ctx.fillStyle=kind==='dust'?`rgba(220,240,255,${a})`:`rgba(190,255,220,${a*0.9})`; const s=p.s*(kind==='plankton'?1.3:0.9); ctx.fillRect(x-s/2,y-s/2,s,s); }
     else if(kind==='droplet'){ ctx.fillStyle=`rgba(255,226,140,${0.25+0.15*Math.sin(p.ph)})`; ctx.beginPath(); ctx.arc(x,y,p.s*1.2,0,6.283); ctx.fill(); }
@@ -1185,19 +1196,18 @@ function specksDraw(ctx,look,g,t){
 }
 
 /* ---- the liquid ---- */
-function drawLiquid(ctx,g,t,dtF){
-  const look=LOOK[S.liquid]||LOOK.water, c=g.c, n=FX.n, xs=FX.xs, ys=FX.ys, yf=FX.yf, yb=FX.yb;
-  // --- feed the wave field ---
-  for(const r of sim.ripples){ if(r.t>FX.lastRip){ wavePoke(r.x,2.6*r.amp*(look.c2<0.15?1.4:1),2+3*r.amp);
-      const nf=Math.round(2+r.amp*7); for(let k=0;k<nf&&FX.foam.length<260;k++) FX.foam.push({x:r.x+(Math.random()-0.5)*0.03*r.amp,r:0.8+Math.random()*2.2*r.amp,life:0,max:(look.c2<0.15?3:1)+Math.random()*1.6,vx:(Math.random()-0.5)*0.05}); } }
+function waveFeed(g,look,dtF){
+  const n=FX.n, t=sim.time;
+  for(const r of sim.ripples){ if(r.t>FX.lastRip){ wavePoke(r.x,2.6*r.amp*(look.c2<0.15?1.4:1),2+3*r.amp); glRing(r.x,0,r.t,Math.min(1.2,0.4+r.amp));
+      const nf=Math.round(2+r.amp*7); for(let k=0;k<nf&&FX.foam.length<260;k++) FX.foam.push({x:r.x+(Math.random()-0.5)*0.03*r.amp,r:0.8+Math.random()*2.2*r.amp,life:0,max:(look.c2<0.15?3:1)+Math.random()*1.6,vx:(Math.random()-0.5)*0.05,z:(Math.random()*2-1)*0.5}); } }
   if(sim.ripples.length) FX.lastRip=Math.max(FX.lastRip,sim.ripples[sim.ripples.length-1].t);
   const dr=sim.counters.rain-FX.lastRain; FX.lastRain=sim.counters.rain;
-  for(let k=0;k<Math.min(dr,60);k++) wavePoke(Math.random(),0.35+Math.random()*0.5,1.2);
+  for(let k=0;k<Math.min(dr,60);k++){ const x=Math.random(); wavePoke(x,0.35+Math.random()*0.5,1.2); if(k<2) glRing(x,Math.random()*2-1,t,0.3+Math.random()*0.3); }
   const F=sim.faucet, Hd=sim.hand;
   FX.acc=Math.min(0.1,(FX.acc||0)+dtF);
   while(FX.acc>=1/120){ FX.acc-=1/120;   // fixed 120 Hz step so the surface behaves the same at any refresh rate
   if(F.active&&F.stream){ const Q=S.faucet.flow; wavePoke(F.x+(Math.random()-0.5)*0.01,0.45*Math.sqrt(Q),2.2); wavePoke(F.x+(Math.random()-0.5)*0.05,-0.125*Q,2);
-    for(let k=0;k<(Math.random()<Q*2?1:0)&&FX.foam.length<260;k++) FX.foam.push({x:F.x+(Math.random()-0.5)*0.03,r:0.8+Math.random()*2.4,life:0,max:0.7+Math.random()*1.6,vx:(Math.random()-0.5)*0.12}); }
+    for(let k=0;k<(Math.random()<Q*2?1:0)&&FX.foam.length<260;k++) FX.foam.push({x:F.x+(Math.random()-0.5)*0.03,r:0.8+Math.random()*2.4,life:0,max:0.7+Math.random()*1.6,vx:(Math.random()-0.5)*0.12,z:(Math.random()*2-1)*0.35}); }
   if(Hd.down){ const near=Hd.sub? Hd.yf*(g.bottom-g.surf)<46 : Hd.hAbove*g.airPxPerM<24; if(near) wavePoke(Hd.x,clamp(Hd.speed,0,4)*0.28*(Hd.sub?1:-0.6),3.5); }
   // tactile: the surface leans toward a cursor hovering close to it, like a fingertip on a meniscus
   if(pointer.in&&!micDrag&&!(F.active&&F.stream)){ const dy=pointer.y-g.surf; if(Math.abs(dy)<34){ const p=g.toSim(pointer.x,pointer.y).x, ci=p*n, pull=clamp(dy*0.45,-7,9)*(1-Math.abs(dy)/34);
@@ -1205,6 +1215,10 @@ function drawLiquid(ctx,g,t,dtF){
   waveStep(look,1);
   }
   FX.handPrev=Hd.down?{x:Hd.x,yf:Hd.yf}:null;
+}
+function drawLiquid(ctx,g,t,dtF){
+  const look=LOOK[S.liquid]||LOOK.water, c=g.c, n=FX.n, xs=FX.xs, ys=FX.ys, yf=FX.yf, yb=FX.yb;
+  waveFeed(g,look,dtF); const F=sim.faucet, Hd=sim.hand;
   // --- geometry of the surface: wave + meniscus + perspective ellipse for vessels ---
   const dx=(g.x1-g.x0)/n, ry=g.open?0:Math.min(10,(g.x1-g.x0)*0.055), men=g.open?0:look.menis;
   for(let i=0;i<=n;i++){ const x=g.x0+i*dx; xs[i]=x; const dw=Math.min(x-g.x0,g.x1-x);
@@ -1302,7 +1316,7 @@ function drawBubbles(ctx,g,t,look,domes){
   const spr=bubbleSprite(key,rim,dark), glow=dark?softSprite('flashL',[255,154,60],0.2):(look.top[2]<120?softSprite('flashW',[255,250,225],0.2):softSprite('flash',[110,215,255],0.2));
   for(let i=0;i<sim.np;i++){
     const k=sim.pk[i]; if(domes!==(k===2)) continue;
-    const r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i]); const y=g.toY(sim.py[i]);
+    const r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i],sim.py[i]); const y=g.toY(sim.py[i]);
     if(k===2){ // dome / cap swelling at the surface before it bursts
       const cr=rp*(1+0.8*sim.pdome[i]), ys=g.surf+waveAt(sim.px[i])-1;
       ctx.save(); ctx.beginPath(); ctx.rect(x-cr-2,ys-cr*1.2-4,cr*2+4,cr*1.2+5); ctx.clip();
@@ -1335,10 +1349,6 @@ function drawTank(){
   // backdrop
   const bg=ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#10202b'); bg.addColorStop(0.6,'#0b161f'); bg.addColorStop(1,'#070e14'); ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
   const vg=ctx.createRadialGradient(W*0.5,H*0.35,0,W*0.5,H*0.35,Math.max(W,H)*0.75); vg.addColorStop(0,'rgba(43,159,208,0.06)'); vg.addColorStop(1,'rgba(0,0,0,0.35)'); ctx.fillStyle=vg; ctx.fillRect(0,0,W,H);
-  if(S.space==='cave'){ ctx.fillStyle='rgba(24,21,18,0.8)'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=W;x+=W/18) ctx.lineTo(x,26+16*Math.sin(x*0.05)+11*Math.sin(x*0.13)); ctx.lineTo(W,0); ctx.fill();
-    ctx.fillStyle='rgba(24,21,18,0.8)'; for(let k=0;k<7;k++){ const x=W*(0.08+k*0.14), l=18+((k*37)%30); ctx.beginPath(); ctx.moveTo(x-6,24); ctx.lineTo(x,24+l); ctx.lineTo(x+6,24); ctx.fill(); } }
-  if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.26)'; ctx.lineWidth=1; ctx.beginPath(); const nr=Math.min(160,S.rain.rate/5);
-    for(let i=0;i<nr;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1.5,y+11); } ctx.stroke(); }
   if(!c.open){
     // tabletop with a coloured caustic pool thrown through the liquid
     const ty=g.bottom+6, tg=ctx.createLinearGradient(0,ty,0,H); tg.addColorStop(0,'#1a2730'); tg.addColorStop(1,'#0c1419'); ctx.fillStyle=tg; ctx.fillRect(0,ty,W,H-ty);
@@ -1357,12 +1367,11 @@ function drawTank(){
   } else if(c===CONTAINERS.ocean){
     const hz=ctx.createLinearGradient(0,g.surf-60,0,g.surf); hz.addColorStop(0,'rgba(43,159,208,0)'); hz.addColorStop(1,'rgba(90,180,220,0.12)'); ctx.fillStyle=hz; ctx.fillRect(0,g.surf-60,W,60);
   }
-  if(S.vent.on){ const vx=g.toX(S.vent.x); ctx.fillStyle='#55616b'; ctx.fillRect(vx-7,g.bottom-7,14,7); ctx.fillStyle='#7d8a94'; ctx.fillRect(vx-7,g.bottom-7,14,2); }
   drawLiquid(ctx,g,t,dtF);
   // container front
   if(c.open){
     if(c===CONTAINERS.pond){
-      const bk=ctx.createLinearGradient(0,g.surf-10,0,H); bk.addColorStop(0,'#26372b'); bk.addColorStop(0.5,'#1a261e'); bk.addColorStop(1,'#111a14');
+      const bk=ctx.createLinearGradient(0,(g.pond?g.pond.yTop:g.surf)-10,0,H); bk.addColorStop(0,'#26372b'); bk.addColorStop(0.5,'#1a261e'); bk.addColorStop(1,'#111a14');
       ctx.fillStyle=bk; ctx.beginPath(); ctx.moveTo(0,g.surf-10); ctx.lineTo(g.x0+8,g.surf-3); ctx.quadraticCurveTo(g.x0+30,g.bottom,W*0.3,g.bottom); ctx.lineTo(W*0.7,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-3); ctx.lineTo(W,g.surf-10); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
       ctx.strokeStyle='rgba(120,150,110,0.25)'; ctx.lineWidth=1; ctx.stroke();
       for(let i=0;i<46;i++){ const x=W*0.29+((i*97)%100)/100*W*0.42, s=2+(i%4); ctx.fillStyle=`rgba(${110+(i*13)%40},${100+(i*7)%30},${80+(i*5)%20},0.5)`; ctx.beginPath(); ctx.ellipse(x,g.bottom-1-(i%3),s,s*0.6,0,0,6.283); ctx.fill(); }
@@ -1389,27 +1398,44 @@ function drawTank(){
       const bm=ctx.createLinearGradient(0,bot,0,bot+8); bm.addColorStop(0,'#9aa6ae'); bm.addColorStop(1,'#4b555c'); ctx.fillStyle=bm; ctx.fillRect(x0-7,bot,x1-x0+14,8);
       ctx.strokeStyle='#aeb9c0'; ctx.lineWidth=1.4; ctx.beginPath(); ctx.ellipse((x0+x1)/2,top,(x1-x0)/2+3.5,rr,0,0,6.283); ctx.stroke();
       ctx.lineWidth=5; ctx.strokeStyle='#4c565d'; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(x0-8,top+16); ctx.lineTo(x0-30,top+12); ctx.moveTo(x1+8,top+16); ctx.lineTo(x1+30,top+12); ctx.stroke(); ctx.lineCap='butt';
-      if(S.boil.on){ for(let i=0;i<11;i++){ const x=x0+(i+0.5)*(x1-x0)/11, fl=6+S.boil.heat*16*(0.7+0.3*Math.sin(t*13+i*2));
-        const fg=ctx.createLinearGradient(0,bot+22,0,bot+22-fl*2); fg.addColorStop(0,`rgba(80,140,255,${0.5+0.4*S.boil.heat})`); fg.addColorStop(0.45,`rgba(255,${150+Math.round(50*Math.sin(t*7+i))},60,${0.4+0.5*S.boil.heat})`); fg.addColorStop(1,'rgba(255,200,80,0)');
-        ctx.fillStyle=fg; ctx.beginPath(); ctx.moveTo(x-6,bot+22); ctx.quadraticCurveTo(x+Math.sin(t*9+i)*3,bot+22-fl*2.2,x+6,bot+22); ctx.fill(); } }
     } else {
       const pg=ctx.createLinearGradient(x0-10,0,x0,0); pg.addColorStop(0,'#bfc6cb'); pg.addColorStop(1,'#eef2f4');
       ctx.strokeStyle=pg; ctx.lineWidth=8; ctx.lineJoin='round'; ctx.beginPath(); ctx.moveTo(x0-4,top); ctx.lineTo(x0-4,bot-30); ctx.quadraticCurveTo(x0-4,bot+4,x0+40,bot+4); ctx.lineTo(x1-40,bot+4); ctx.quadraticCurveTo(x1+4,bot+4,x1+4,bot-30); ctx.lineTo(x1+4,top); ctx.stroke();
       ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.ellipse((x0+x1)/2,top,(x1-x0)/2+4,rr,0,0,6.283); ctx.stroke(); ctx.lineJoin='miter';
     }
   }
-  // drops & spray
-  ctx.fillStyle='rgba(200,235,255,0.9)';
+  drawOverlay(ctx,g,t,W,H,look);
+}
+/* ---- 2D overlay drawn on top of either renderer: weather, flames, tools, scale, mic, hints ---- */
+function drawOverlay(ctx,g,t,W,H,look){
+  const c=g.c, lc=look.glow?[255,170,70]:mixC(look.top,[235,248,255],0.45);
+  if(S.space==='cave'){ ctx.fillStyle='rgba(20,18,16,0.92)'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=W;x+=W/18) ctx.lineTo(x,26+16*Math.sin(x*0.05)+11*Math.sin(x*0.13)); ctx.lineTo(W,0); ctx.fill();
+    for(let k=0;k<7;k++){ const x=W*(0.08+k*0.14), l=18+((k*37)%30); ctx.beginPath(); ctx.moveTo(x-6,24); ctx.lineTo(x,24+l); ctx.lineTo(x+6,24); ctx.fill(); } }
+  if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.22)'; ctx.lineWidth=1; ctx.beginPath(); const nr=Math.min(160,S.rain.rate/5);
+    for(let i=0;i<nr;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1.5,y+11); } ctx.stroke(); }
+  if(S.vent.on){ const vx=g.toX(S.vent.x,1), vy=g.bottom-3; const sg=ctx.createRadialGradient(vx-2,vy-2,0,vx,vy,8); sg.addColorStop(0,'#9aa3a8'); sg.addColorStop(0.6,'#4a5257'); sg.addColorStop(1,'#22282b');
+    ctx.fillStyle=sg; ctx.beginPath(); ctx.ellipse(vx,vy,8,4,0,0,6.283); ctx.fill(); }
+  if(GLR.ok&&c.open&&S.boil.on){ const x0=g.pond?g.pond.cx-g.pond.hwB:g.x0, x1=g.pond?g.pond.cx+g.pond.hwB:g.x1; ctx.fillStyle=`rgba(255,140,50,${0.15+0.5*S.boil.heat})`; ctx.fillRect(x0,g.bottom-3,x1-x0,3); }
+  if(c===CONTAINERS.pot&&S.boil.on){ const V=GLR.ok?glVessel(g):null, yb=V?g.bottom+V.bt+V.R*V.k+16:g.bottom+22, x0=g.x0, x1=g.x1;
+    for(let i=0;i<11;i++){ const x=x0+(i+0.5)*(x1-x0)/11, fl=6+S.boil.heat*16*(0.7+0.3*Math.sin(t*13+i*2));
+      const fg=ctx.createLinearGradient(0,yb,0,yb-fl*2); fg.addColorStop(0,`rgba(80,140,255,${0.5+0.4*S.boil.heat})`); fg.addColorStop(0.45,`rgba(255,${150+Math.round(50*Math.sin(t*7+i))},60,${0.4+0.5*S.boil.heat})`); fg.addColorStop(1,'rgba(255,200,80,0)');
+      ctx.fillStyle=fg; ctx.beginPath(); ctx.moveTo(x-6,yb); ctx.quadraticCurveTo(x+Math.sin(t*9+i)*3,yb-fl*2.2,x+6,yb); ctx.fill(); } }
+  // drops & spray: shaded teardrops
   for(const d of sim.drops){ const x=g.toX(d.x), y=g.airY(d.h), rr=clamp(d.D*0.5*(g.open?1.4:g.pxPerM/1000),1.5,6);
-    ctx.beginPath(); ctx.moveTo(x,y-rr*2.2); ctx.quadraticCurveTo(x+rr,y-rr*0.3,x,y+rr); ctx.quadraticCurveTo(x-rr,y-rr*0.3,x,y-rr*2.2); ctx.fill(); }
-  ctx.fillStyle='rgba(200,235,255,0.7)';
+    const dg=ctx.createRadialGradient(x-rr*0.35,y-rr*0.2,0,x,y,rr*1.6); dg.addColorStop(0,'rgba(255,255,255,0.95)'); dg.addColorStop(0.35,rgba(lc,0.8)); dg.addColorStop(1,rgba(mixC(lc,[20,40,60],0.5),0.75));
+    ctx.fillStyle=dg; ctx.beginPath(); ctx.moveTo(x,y-rr*2.2); ctx.quadraticCurveTo(x+rr,y-rr*0.3,x,y+rr); ctx.quadraticCurveTo(x-rr,y-rr*0.3,x,y-rr*2.2); ctx.fill(); }
+  ctx.fillStyle=rgba(lc,0.75);
   for(const p of sim.spray){ ctx.fillRect(g.toX(p.x)-1,g.airY(p.h)-1,2,2); }
   // faucet
   const F=sim.faucet;
   if(S.tool==='faucet'&&(pointer.in||F.latched||F.active)){
     const nx=g.toX(F.x), ny=g.airY(F.h);
-    ctx.fillStyle='#7f8f9a'; ctx.fillRect(nx-5,0,10,Math.max(0,ny-10)); ctx.fillStyle='#a8b6bf'; ctx.fillRect(nx-9,ny-12,18,12);
-    if(F.active&&F.stream){ const w=2+5*Math.sqrt(S.faucet.flow); const sg=ctx.createLinearGradient(0,ny,0,g.surf); sg.addColorStop(0,'rgba(200,235,255,0.85)'); sg.addColorStop(1,'rgba(200,235,255,0.55)');
+    const pipe=ctx.createLinearGradient(nx-6,0,nx+6,0); pipe.addColorStop(0,'#3d464c'); pipe.addColorStop(0.3,'#d9e2e8'); pipe.addColorStop(0.55,'#8b979f'); pipe.addColorStop(1,'#2e363b');
+    ctx.fillStyle=pipe; ctx.fillRect(nx-5,0,10,Math.max(0,ny-10));
+    const noz=ctx.createLinearGradient(nx-10,0,nx+10,0); noz.addColorStop(0,'#40494f'); noz.addColorStop(0.3,'#eef3f6'); noz.addColorStop(0.6,'#98a4ab'); noz.addColorStop(1,'#353d42');
+    ctx.fillStyle=noz; ctx.fillRect(nx-9,ny-13,18,13); ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(nx-5,ny-2,10,2);
+    if(F.active&&F.stream){ const w=2+5*Math.sqrt(S.faucet.flow); const sg=ctx.createLinearGradient(nx-w/2,0,nx+w/2,0);
+      sg.addColorStop(0,rgba(mixC(lc,[10,30,45],0.55),0.75)); sg.addColorStop(0.28,'rgba(255,255,255,0.95)'); sg.addColorStop(0.45,rgba(lc,0.7)); sg.addColorStop(0.8,rgba(lc,0.55)); sg.addColorStop(1,rgba(mixC(lc,[10,30,45],0.5),0.8));
       ctx.fillStyle=sg; ctx.beginPath(); ctx.moveTo(nx-w/2,ny); ctx.lineTo(nx+w/2,ny);
       for(let y=ny;y<=g.surf;y+=6){ ctx.lineTo(nx+w/2*(1-0.25*(y-ny)/Math.max(1,g.surf-ny))+Math.sin(y*0.3+t*40)*0.6,y); }
       for(let y=g.surf;y>=ny;y-=6){ ctx.lineTo(nx-w/2*(1-0.25*(y-ny)/Math.max(1,g.surf-ny))+Math.sin(y*0.3+t*40+1)*0.6,y); } ctx.fill(); }
@@ -1432,6 +1458,430 @@ function drawTank(){
   if(sim.counters.impacts+sim.spawnCount===0){ ctx.fillStyle='rgba(216,230,238,0.55)'; ctx.font='13px system-ui,sans-serif'; ctx.textAlign='center';
     ctx.fillText('Click in the water to make a bubble · pick a tool or a preset to pour, drip, boil and bubble',W/2,g.open?g.surf-40:Math.min(g.rim-28,90)); ctx.textAlign='left'; }
 }
+
+/* ---------- WebGL2 liquid renderer (render only: reads sim state, never writes it) ----------
+   One full-screen scene shader draws the set, vessel and liquid per pixel in two passes:
+   pass 0 = everything behind the bubbles (backdrop, table, inner walls, liquid volume, liquid surface);
+   pass 1 = what sits in front of them (front glass reflections, cut faces of the pot and tub, pond soil).
+   Bubbles, domes, specks, foam and steam are instanced quads shaded in a second program.
+   Falls back to the 2D renderer when WebGL2 is unavailable. Optical values are visual [tune]. */
+const GL_OPT = { // per liquid: absorption per 100 px (RGB), lit scatter colour, turbidity, gloss, F0, micro-ripple, caustic strength, emission
+  water: { sig:[0.42,0.13,0.07], scat:[0.10,0.32,0.44], turb:0.06, gloss:1.0, F0:0.02,  rip:0.035, caust:1.0, emit:[0,0,0] , ringK:0.5, ringV:70 },
+  salt:  { sig:[0.50,0.16,0.12], scat:[0.07,0.33,0.38], turb:0.10, gloss:1.0, F0:0.02,  rip:0.045, caust:0.9, emit:[0,0,0] , ringK:0.5, ringV:70 },
+  oil:   { sig:[0.05,0.20,1.10], scat:[0.55,0.40,0.07], turb:0.08, gloss:1.0, F0:0.04,  rip:0.025, caust:0.8, emit:[0,0,0] , ringK:0.38, ringV:55 },
+  honey: { sig:[0.22,0.95,2.80], scat:[0.78,0.40,0.05], turb:0.22, gloss:1.0, F0:0.045, rip:0.008,caust:0.6, emit:[0,0,0] , ringK:0.16, ringV:22 },
+  mud:   { sig:[2.0,2.3,2.7],    scat:[0.30,0.23,0.15], turb:0.95, gloss:0.45,F0:0.02,  rip:0.015, caust:0.0, emit:[0,0,0] , ringK:0.22, ringV:30 },
+  lava:  { sig:[3,3,3],          scat:[0.85,0.22,0.03], turb:1.0,  gloss:0.3, F0:0.03,  rip:0.0,  caust:0.0, emit:[1.55,0.42,0.05] , ringK:0.14, ringV:15 },
+};
+const GL_SCENE_VS=`#version 300 es
+void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.-1.,0.,1.); }`;
+const GL_SCENE_FS=`#version 300 es
+precision highp float;
+out vec4 O;
+uniform vec2 uRes; uniform float uDPR,uT;
+uniform int uCont,uPass,uLiq;
+uniform vec4 uBox;   // cx, R inner, Ro outer, k (ellipse ry / radius)
+uniform vec4 uLvl;   // rim, surf, bottom (inner), base thickness
+uniform vec4 uMisc;  // hasLiquid, fill, heat, depth in metres
+uniform vec4 uOpen;  // pond: cx, yTop, yBottom, half-width at top
+uniform vec4 uOpen2; // pond half-width at bottom, surface band height, open-water k, table back edge y
+uniform vec3 uSig,uScat,uEmit; uniform vec4 uOpt; // turbidity, gloss, F0, micro ripple
+uniform float uCaust,uWaveE,uWaveN,uSpace;
+uniform vec2 uX01;
+uniform sampler2D uWave;
+uniform vec4 uRing[24]; uniform int uNRing; uniform vec2 uRingK;
+float sq(float x){ return x*x; }
+float ss(float a,float b,float x){ float t=clamp((x-a)/(b-a),0.,1.); return t*t*(3.-2.*t); }  // smoothstep that is defined for either edge order
+float hash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+vec2 hash2(vec2 p){ vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); p3+=dot(p3,p3.yzx+33.33); return fract((p3.xx+p3.yz)*p3.zy); }
+float noise(vec2 p){ vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y); }
+float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+vec3 vor(vec2 p,float t){ vec2 i=floor(p),f=fract(p); float d1=8.,d2=8.,id=0.;
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(float(x),float(y)); vec2 h=hash2(i+g);
+    vec2 c=g+.5+.4*sin(t*vec2(.9,1.13)+6.2831*h)-f; float d=dot(c,c); if(d<d1){ d2=d1; d1=d; id=h.x; } else if(d<d2) d2=d; }
+  return vec3(sqrt(d1),sqrt(d2),id); }
+float caustic(vec2 p,float t){ p+=1.1*vec2(noise(p*.33+t*.12),noise(p*.33+5.2-t*.1))+.35*vec2(noise(p*1.1-t*.2),noise(p*1.1+2.7)); vec3 v=vor(p,t); return pow(1.-ss(0.,.2,v.y-v.x),4.); }
+float caust2(vec2 p,float t){ float a=caustic(p,t), b=caustic(p*1.37+3.1,t*1.17); return a*.55+b*.35+a*b*.8; }
+float waveH(float px){ float x=clamp((px-uX01.x)/max(1.,uX01.y-uX01.x),0.,1.); return texture(uWave,vec2((x*uWaveN+.5)/(uWaveN+1.),.5)).r; }
+float avgSig(){ return (uSig.r+uSig.g+uSig.b)/3.; }
+float tmean(vec3 T){ return dot(T,vec3(.3,.45,.25)); }   // scattering builds up where the liquid is optically thick, in the liquid's own lit colour
+
+/* ---- environment: a dark studio with two soft boxes, or a dusk sky for open water ---- */
+vec3 envStudio(vec3 r){ vec3 c=mix(vec3(.07,.09,.105),vec3(.20,.24,.27),ss(-.2,.7,r.y));
+  c+=vec3(.85,.86,.85)*ss(.08,.2,r.y)*(1.-ss(.42,.6,r.y))*(1.-ss(.22,.45,abs(r.x+.14)));
+  c+=vec3(.55)*ss(.2,.26,r.y)*(1.-ss(.36,.42,r.y))*(1.-ss(.04,.08,abs(r.x-.58)));
+  return c; }
+vec3 envSky(vec3 r){ vec3 c=mix(vec3(.24,.32,.37),vec3(.04,.07,.10),ss(0.,.55,r.y));
+  c+=vec3(.9,.92,.85)*.5*exp(-sq(r.x-.35)*60.-sq(r.y-.22)*60.); return c; }
+vec3 env(vec3 r){ return uCont>=3? envSky(r) : envStudio(r); }
+vec3 skyCol(vec2 p){ float t=clamp(p.y/max(1.,uCont==3?uOpen.y:uLvl.y),0.,1.); vec3 c=mix(vec3(.03,.055,.085),vec3(.20,.28,.33),t*t);
+  vec2 cell=floor(p/3.); float st=step(.9975,hash(cell)); c+=vec3(.7)*st*(1.-t)*(.5+.5*sin(uT*2.+hash(cell+1.)*30.));
+  c+=vec3(.55,.58,.55)*exp(-length(p-vec2(uRes.x*.8,uRes.y*.09))/18.)*.6+vec3(.25,.3,.3)*exp(-length(p-vec2(uRes.x*.8,uRes.y*.09))/90.)*.25;
+  return c; }
+vec3 backdrop(vec2 p){
+  if(uCont>=3) return skyCol(p);
+  float yT=uOpen2.w;
+  if(p.y<yT){ float t=p.y/yT; vec3 c=mix(vec3(.045,.07,.088),vec3(.10,.135,.155),t*t);
+    c+=vec3(.05,.06,.065)*exp(-sq((p.x-uBox.x+uBox.y*.5)/(uRes.x*.32))-sq((p.y-yT*.8)/(uRes.y*.3))); return c; }
+  float tz=clamp((p.y-yT)/max(1.,uRes.y-yT),0.,1.); vec3 c=mix(vec3(.085,.10,.11),vec3(.03,.038,.044),sqrt(tz));
+  c+=vec3(.10,.11,.12)*exp(-(p.y-yT)/1.5); c*=.95+.05*noise(p*vec2(.015,.4)); return c; }
+
+/* ---- liquid surface seen from above: reflection with Fresnel, waves and ring ripples bend it ---- */
+vec3 surfaceTop(vec2 p,float zw,vec3 below){
+  float gx=-(waveH(p.x+2.)-waveH(p.x-2.))*.25, gz=0.;
+  for(int i=0;i<24;i++){ if(i>=uNRing) break; vec4 R=uRing[i]; vec2 d=vec2(p.x-R.x,zw-R.y); float dist=length(d)+1e-3;
+    float ph=dist-R.z*uRingK.y; float e=exp(-ph*ph*uRingK.x*uRingK.x/16.)*exp(-R.z*1.4)*R.w; float dr=e*cos(ph*uRingK.x)*.32; gx+=dr*d.x/dist; gz+=dr*d.y/dist; }
+  vec2 q=vec2(p.x,zw)*.05; gx+=uOpt.w*(noise(q+vec2(uT*.5,0.))-.5)*2.; gz+=uOpt.w*(noise(q*1.4+vec2(3.,uT*.4))-.5)*2.;
+  vec3 n=normalize(vec3(-gx,1.,-gz)); float k=uCont>=3? uOpen2.z : uBox.w;
+  vec3 v=normalize(vec3(0.,-k,-1.)); vec3 r=reflect(v,n); float c=max(0.,dot(-v,n));
+  float F=uOpt.z+(1.-uOpt.z)*pow(1.-c,5.);
+  vec3 col=mix(below,env(r),clamp(F*(.35+.65*uOpt.y)*1.3,0.,uCont>=3?mix(.25,.8,uOpt.y*uOpt.y):.42));
+  vec3 L=normalize(vec3(-.4,.8,-.45)); vec3 Hh=normalize(L-v); col+=vec3(1.,.97,.92)*pow(max(dot(n,Hh),0.),40.+400.*uOpt.y)*1.4*uOpt.y;
+  if(uLiq==4) col=mix(col,uScat*(.75+.5*fbm(vec2(p.x,zw)*.05)),.55)+vec3(.9,.85,.7)*pow(max(dot(n,Hh),0.),30.)*.25;
+  if(uLiq==5){ vec3 vv=vor(vec2(p.x,zw)*.03+vec2(0.,uT*.01),uT*.05); float crack=1.-ss(0.,.09,vv.y-vv.x);
+    vec3 crust=vec3(.075,.035,.025)*(.6+.8*noise(vec2(p.x,zw)*.2)); col=mix(crust+col*.08,uEmit*(1.1+.3*sin(uT*2.+p.x*.05)),crack); }
+  return col; }
+vec3 liqEmit(vec2 p,float d){ if(uLiq!=5) return vec3(0.);
+  return uEmit*(.5+.75*fbm(p*.012+vec2(0.,-uT*.05)))*(1.-.35*ss(0.,260.,d))+uEmit*.5*exp(-d/10.); }
+float causticAt(vec2 p,float d){ if(uCaust<=0.) return 0.; float a=uWaveE*.8+.35;
+  return caust2(p/26.+vec2(0.,uT*.02),uT*.7)*uCaust*a*exp(-d/160.)*(1.-uOpt.x); }
+
+/* ---- glass: a full transparent cylinder ---- */
+vec3 liquidGlass(vec2 p,float ui,float si){
+  float L=2.*uBox.y*si; vec3 T=exp(-uSig*L/100.)*(1.-uOpt.x);
+  vec3 bg=backdrop(vec2(uBox.x-ui*uBox.y*.62,p.y));           // the cylinder lens flips and magnifies what is behind
+  float d=max(0.,p.y-uLvl.y); float light=exp(-d/100.*(avgSig()*.4+uOpt.x*.9))*.75+.25;
+  vec3 col=bg*T+uScat*(1.-tmean(T))*light*(.55+.45*si);
+  col+=uScat*.6*exp(-sq((ui-.56)/.1))*light*(1.-uOpt.x);    // back light focused by the liquid lens
+  col+=liqEmit(p,d);
+  if(uLiq==4) col*=.85+.3*noise(p*.35);
+  float e=abs(ui); col*=mix(1.,.28,ss(.80,.985,e)); col+=(uScat*.7+.08)*ss(.975,1.,e)*(1.-uOpt.x*.7);
+  return col; }
+vec4 vesselGlass(vec2 p){
+  float cx=uBox.x,R=uBox.y,Ro=uBox.z,k=uBox.w, rim=uLvl.x,surf=uLvl.y,bot=uLvl.z,bt=uLvl.w;
+  float u=(p.x-cx)/Ro; if(abs(u)>=1.) return vec4(0.);
+  float s=sqrt(1.-u*u), ryO=Ro*k, ryI=R*k, yTop=rim-ryO*s, yBot=bot+bt+ryO*s;
+  if(p.y<yTop||p.y>yBot) return vec4(0.);
+  float ui=(p.x-cx)/R, si=abs(ui)<1.? sqrt(1.-ui*ui):0.;
+  vec3 bgR=backdrop(vec2(p.x-u*9.,p.y)); vec3 col; float liq=uMisc.x;
+  float yIB=bot+ryI*si;
+  if(abs(ui)<1.&&p.y<yIB){
+    float h=waveH(p.x), men=(uLiq<4?5.:2.)*exp(-(1.-abs(ui))*R/4.);
+    float sF=surf+h+ryI*si-men, sB=surf+h-ryI*si-men*.5;
+    if(liq>.5&&p.y>sF){ col=liquidGlass(p,ui,si); col+=vec3(.85,.93,1.)*.45*exp(-(p.y-sF)/1.3)*uOpt.y; }
+    else if(liq>.5&&p.y>=sB){ float zw=(p.y-surf-h)/k; vec3 below=uScat*.8*(1.-.3*uOpt.x)+liqEmit(p,0.);
+      col=surfaceTop(p,zw,below); col*=mix(1.,.55,ss(.85,1.,abs(ui))); }
+    else { col=bgR*.9+vec3(.012,.016,.02); col+=vec3(.5)*exp(-abs(p.y-(rim-ryI*si))/1.)*.35;
+      if(liq>.5) col+=uScat*.06*exp(-(sB-p.y)/30.); }
+  } else if(abs(ui)<1.){ vec3 tint=liq>.5? uScat*.4+liqEmit(p,0.)*.3 : vec3(0.);
+    col=bgR*.55+vec3(.05,.065,.075)+tint; col+=vec3(.65)*exp(-abs(p.y-yIB)/1.1)*.5; col+=vec3(.35)*exp(-abs(p.y-(yBot-2.5))/1.6)*.6;
+  } else { col=bgR*.5+vec3(.075,.09,.10); if(liq>.5&&p.y>surf&&p.y<bot) col=mix(col,uScat*.9+liqEmit(p,0.)*.4,.4); }
+  return vec4(col,1.); }
+vec4 glassFront(vec2 p){
+  float cx=uBox.x,R=uBox.y,Ro=uBox.z,k=uBox.w, rim=uLvl.x,bot=uLvl.z,bt=uLvl.w;
+  float u=(p.x-cx)/Ro; if(abs(u)>=1.) return vec4(0.);
+  float s=sqrt(1.-u*u), ryO=Ro*k, yTop=rim-ryO*s, yBot=bot+bt+ryO*s;
+  if(p.y<yTop-2.||p.y>yBot+2.) return vec4(0.);
+  float vy=ss(yTop,yTop+24.,p.y)*(1.-ss(yBot-26.,yBot,p.y));
+  float hl=ss(-.82,-.76,u)*(1.-ss(-.60,-.53,u))*.20*vy;   // big soft box
+  hl+=exp(-sq((u-.84)/.022))*.38*vy+exp(-sq((u+.93)/.012))*.25*vy;         // narrow strips
+  hl+=pow(abs(u),12.)*.45;                                                  // Fresnel at the silhouette
+  hl+=exp(-sq((p.y-(rim+ryO*s))/1.1))*.75+exp(-sq((p.y-(rim+ryO*s-3.))/1.2))*.22+exp(-sq((p.y-(rim-ryO*s))/1.))*.5;
+  hl+=exp(-sq((p.y-yBot)/1.3))*.5;
+  float a=clamp(hl,0.,1.); return vec4(vec3(.93,.97,1.)*a,a*.6); }
+
+/* ---- pot and tub: cutaway (front half removed), so the cut faces, inner back wall and floor show ---- */
+vec3 innerWall(float ui,vec2 p,bool metal){
+  float rim=uLvl.x; vec3 c;
+  if(metal){ float n=noise(vec2(p.x*.9,p.y*.012))*.6+noise(vec2(p.x*2.7,p.y*.03))*.4;
+    c=vec3(.40,.44,.47)*(.32+.42*(1.-abs(ui)))+vec3(.85,.9,.95)*(exp(-sq((ui+.42)/.28))*.22+exp(-sq((ui-.6)/.07))*.10)+(n-.5)*.05; }
+  else { c=vec3(.84,.87,.89)*(.62+.3*(1.-ui*ui))+vec3(1.)*exp(-sq((ui+.4)/.3))*.07; return c*mix(.72,1.,ss(rim-10.,rim+45.,p.y)); }
+  return c*mix(.45,1.,ss(rim-10.,rim+55.,p.y)); }
+vec3 innerFloor(float ui,vec2 p,bool metal){ vec3 c=metal? vec3(.33,.36,.39)*(.75+.25*noise(p*.08)) : vec3(.74,.77,.79)*(.8+.1*noise(p*.05));
+  c+=vec3(1.,.3,.05)*uMisc.z*.22*exp(-sq(ui/.7))*(metal?1.:0.); return c; }
+vec4 vesselCut(vec2 p){
+  float cx=uBox.x,R=uBox.y,Ro=uBox.z,k=uBox.w, rim=uLvl.x,surf=uLvl.y,bot=uLvl.z,bt=uLvl.w; bool metal=uCont==1;
+  float u=(p.x-cx)/Ro; if(abs(u)>=1.) return vec4(0.);
+  float s=sqrt(1.-u*u), ryO=Ro*k, ryI=R*k, yTop=rim-ryO*s; if(p.y<yTop) return vec4(0.);
+  float xo=abs(p.x-cx), cr=metal? R*.07 : R*.32, cro=cr+(Ro-R), yCut=bot+bt;
+  if(p.y>yCut) return vec4(0.);
+  if(p.y>yCut-cro&&xo>Ro-cro&&length(vec2(xo-(Ro-cro),p.y-(yCut-cro)))>cro) return vec4(0.);
+  float ui=(p.x-cx)/R, si=abs(ui)<1.? sqrt(1.-ui*ui):0.;
+  float floorY=bot; if(xo>R-cr) floorY=bot-cr+sqrt(max(0.,cr*cr-sq(xo-(R-cr))));
+  vec3 col;
+  if(xo>=R||p.y>=floorY){ col=metal? vec3(.62,.66,.69) : vec3(.9,.92,.93); return vec4(col,1.); }   // covered by the cut face in pass 1
+  if(p.y<rim-ryI*si){ // top of the rim, back half
+    float t=(p.y-yTop)/max(1.,(rim-ryI*si)-yTop); col=metal? mix(vec3(.85,.89,.92),vec3(.5,.55,.58),t) : mix(vec3(.97),vec3(.78,.8,.82),t); return vec4(col,1.); }
+  float fb=bot-ryI*si; bool wall=p.y<fb;
+  vec3 inner=wall? innerWall(ui,p,metal) : innerFloor(ui,p,metal);
+  float liq=uMisc.x, h=waveH(p.x), sCut=surf+h, sBack=surf+h-ryI*si;
+  if(liq>.5&&p.y>sCut){ float d=p.y-surf; float L=uBox.y*si*(wall?1.:.55); vec3 T=exp(-uSig*L/100.)*(1.-uOpt.x);
+    float light=exp(-d/100.*(avgSig()*.4+uOpt.x*.9))*.7+.3;
+    inner+=vec3(.9,.95,1.)*causticAt(wall?vec2(p.x,p.y*1.3):vec2(p.x,p.y*3.),d)*(wall?.07:.3)*(metal?1.:.6);
+    col=inner*T+uScat*(1.-tmean(T))*light+liqEmit(p,d);
+    if(uLiq==4) col*=.85+.3*noise(p*.35);
+    col+=vec3(.85,.93,1.)*.3*exp(-(p.y-sCut)/1.2)*uOpt.y; }
+  else if(liq>.5&&p.y>=sBack){ float zw=(p.y-surf-h)/k; vec3 below=inner*exp(-uSig*.6)*(1.-uOpt.x)*.75+uScat*.45+liqEmit(p,0.);
+    col=surfaceTop(p,zw,below); col+=vec3(.7)*exp(-abs(p.y-sBack)/1.)*.25*uOpt.y; }
+  else { col=inner; if(liq>.5) col*=1.-.35*exp(-(sBack-p.y)/6.); }
+  return vec4(col,1.); }
+vec4 cutFront(vec2 p){
+  float cx=uBox.x,R=uBox.y,Ro=uBox.z,rim=uLvl.x,bot=uLvl.z,bt=uLvl.w; bool metal=uCont==1;
+  float xo=abs(p.x-cx), cr=metal? R*.07 : R*.32, cro=cr+(Ro-R), yCut=bot+bt;
+  // handles (pot): short tubes on both sides
+  if(metal){ float hy=rim+(bot-rim)*.13; float hx=xo-Ro; if(hx>-2.&&hx<30.&&abs(p.y-hy-hx*.12)<4.5){ float t=(p.y-hy-hx*.12)/4.5;
+      vec3 c=vec3(.25,.28,.3)+vec3(.6)*exp(-sq((t+.35)/.25)); return vec4(c,1.); } }
+  if(xo>=Ro||p.y<rim||p.y>yCut) return vec4(0.);
+  if(p.y>yCut-cro&&xo>Ro-cro&&length(vec2(xo-(Ro-cro),p.y-(yCut-cro)))>cro) return vec4(0.);
+  float floorY=bot; if(xo>R-cr) floorY=bot-cr+sqrt(max(0.,cr*cr-sq(xo-(R-cr))));
+  if(xo<R&&p.y<floorY) return vec4(0.);
+  // distance to the inner edge, for a bevel highlight
+  float dIn=xo<R-cr? (p.y-bot) : (p.y<bot-cr? xo-R : length(vec2(xo-(R-cr),p.y-(bot-cr)))-cr);
+  float dOut=min(Ro-xo,yCut-p.y);
+  vec3 c=metal? vec3(.56,.60,.63)+(noise(vec2(p.x*.6,p.y*.6))-.5)*.05 : vec3(.88,.90,.91)+(noise(p*.2)-.5)*.02;
+  c+=vec3(.35)*exp(-dIn/1.2)-vec3(.25)*exp(-dOut/1.5); c*=mix(.85,1.,ss(rim,rim+8.,p.y));
+  if(!metal) c=mix(c,vec3(.55,.6,.65),exp(-dIn/2.5)*.4);
+  return vec4(c,1.); }
+
+/* ---- open water: pond cutaway in the ground, open ocean with a seabed ---- */
+float hwP(float y){ return uOpen2.x+(uOpen.w-uOpen2.x)*pow(clamp((uOpen.z-y)/max(1.,uOpen.z-uOpen.y),0.,1.),.55); }
+vec3 openWater(vec2 p,float surf){
+  float d=p.y-surf, dm=d/max(1.,uLvl.z-surf)*uMisc.w; bool pond=uCont==3;
+  float path=pond? 170. : 900.; vec3 T=exp(-uSig*path/100.)*(1.-uOpt.x);
+  float light=(exp(-dm*(avgSig()*.6+uOpt.x*3.))*.85+.15)*(1.15-.5*ss(0.,1.,d/max(1.,uLvl.z-surf)));
+  vec3 bg=pond? vec3(.16,.14,.10)*(.55+.5*fbm(p*.03)) : vec3(0.);
+  vec3 col=bg*light*T+uScat*(1.-tmean(T))*light*(1.-.25*ss(0.,1.,dm/30.));
+  col+=liqEmit(p,d); if(uLiq==4) col*=.85+.3*noise(p*.35);
+  col+=vec3(.85,.93,1.)*.35*exp(-d/1.3)*uOpt.y;
+  return col; }
+vec4 pondBack(vec2 p){
+  float cx=uOpen.x,yTop=uOpen.y,yB=uOpen.z,bandH=uOpen2.y,surf=uLvl.y, h=waveH(p.x);
+  float yFar=yTop-bandH; vec3 col=skyCol(p);
+  float tl=yFar-16.-26.*fbm(vec2(p.x*.011,0.))-7.*noise(vec2(p.x*.09,1.)); if(p.y>tl) col=vec3(.022,.035,.032);
+  if(p.y>yFar){ float t=clamp((p.y-yFar)/max(1.,yB-yFar),0.,1.);
+    vec3 bank=mix(vec3(.075,.10,.055),vec3(.095,.08,.06),ss(0.,.12,t))*(.55+.6*fbm(p*vec2(.02,.09)))*mix(1.1,.6,t);
+    float wet=ss(surf-bandH-7.,surf-bandH,p.y); bank=mix(bank,bank*.6+vec3(.0,.01,.015),wet); col=bank; }
+  float hwS=hwP(surf);
+  if(abs(p.x-cx)<hwS+2.&&p.y<=surf+h&&p.y>surf-bandH){ float zw=(p.y-surf-h)/uOpen2.z; vec3 below=uScat*.32+liqEmit(p,0.);
+    vec3 c=surfaceTop(p,zw,below*1.5); c=mix(c,below,.15); float zf=clamp((surf-p.y)/bandH,0.,1.); float hwF=hwS*(1.-.18*zf); float edge=ss(hwF,hwF-30.,abs(p.x-cx))*ss(surf-bandH,surf-bandH+5.,p.y); col=mix(col,c,edge); }
+  if(p.y>surf+h&&p.y<yB&&abs(p.x-cx)<hwP(p.y)) col=openWater(p,surf);
+  return vec4(col,1.); }
+vec4 pondFront(vec2 p){
+  float cx=uOpen.x,yTop=uOpen.y,yB=uOpen.z; float ground=yTop-2.+3.*(noise(vec2(p.x*.05,3.))-.5);
+  if(p.y<ground) { float gb=ground-p.y; float blade=step(.55,noise(vec2(p.x*.9,0.)))*step(gb,6.*noise(vec2(p.x*.37,2.)));
+    return vec4(vec3(.09,.16,.07)*blade,blade); }
+  float hw=hwP(p.y); float dx=abs(p.x-cx)-hw; if(dx<0.&&p.y<yB) return vec4(0.);
+  float dEdge=p.y<yB? dx : min(p.y-yB+max(0.,-dx),p.y-yB); dEdge=max(dEdge,0.);
+  float d=p.y-ground; vec3 v=vor(p*.09+.4*vec2(noise(p*.05),noise(p*.05+9.)),0.);
+  vec3 c=mix(vec3(.14,.105,.07),vec3(.22,.175,.12),ss(10.,70.,d))*(.6+.55*fbm(p*vec2(.012,.07)+vec2(0.,d*.01)));
+  c*=.9+.12*sin(d*.11+fbm(p*.02)*4.);
+  c=mix(c,vec3(.08,.06,.045),ss(30.,0.,d)*.6);
+  float st=ss(.06,0.,v.y-v.x-.04)*0.+ss(.40,.30,v.x)*step(.82,v.z);
+  vec3 stone=vec3(.25,.23,.20)*(.6+.8*hash(vec2(v.z,1.)))*(.45+.9*ss(.4,0.,v.x)); stone+=vec3(.06)*ss(.2,.05,length(p*.09-floor(p*.09)-.35));
+  c=mix(c,stone,st*.9);
+  c*=mix(.55,1.,ss(0.,10.,dEdge)); c+=vec3(.12,.11,.09)*exp(-dEdge/1.2);
+  c+=vec3(.1,.16,.07)*exp(-d/2.);
+  return vec4(c,1.); }
+vec4 oceanBack(vec2 p){
+  float surf=uLvl.y,bot=uLvl.z,bandH=uOpen2.y,h=waveH(p.x); vec3 col=skyCol(p);
+  if(p.y>surf-bandH&&p.y<=surf+h){ float zw=(p.y-surf-h)/uOpen2.z; col=mix(surfaceTop(p,zw,uScat*.5),col,ss(surf-bandH+6.,surf-bandH,p.y)); }
+  if(p.y>surf+h){ col=openWater(p,surf);
+    float bandS=bandH*.8;
+    if(p.y>bot-bandS){ float dm=uMisc.w; float light=exp(-dm*(avgSig()*.5+uOpt.x*3.))*.8+.2; float zs=clamp((p.y-(bot-bandS))/bandS,0.,1.);
+      vec3 sand=vec3(.46,.42,.33)*(.75+.25*noise(vec2(p.x*.03,zs*6.))+.1*sin(p.x*.12+zs*9.+noise(p*.02)*5.));
+      sand+=vec3(.8,.9,.95)*caust2(vec2(p.x/34.,zs*3.5),uT*.6)*uCaust*.45*light;
+      vec3 haze=uScat*(.6+.4*light); float far=1.-zs; col=mix(col,mix(sand*light,haze,far*.75),ss(0.,4.,p.y-(bot-bandS)));
+      if(p.y>bot){ float dd=p.y-bot; vec3 cut=vec3(.26,.235,.18)*(.7+.35*fbm(p*vec2(.02,.08)+vec2(0.,dd*.02)))*(1.-.55*ss(0.,160.,dd));
+        vec3 pv=vor(p*.06,0.); float pb=ss(.36,.26,pv.x)*step(.95,pv.z); cut=mix(cut,vec3(.34,.32,.28)*(.7+.4*(1.-pv.x)),pb*.6);
+        col=cut*(.55+.45*light)+vec3(.5,.45,.35)*exp(-dd/1.2)*.4; } } }
+  return vec4(col,1.); }
+
+void main(){
+  vec2 p=vec2(gl_FragCoord.x,uRes.y*uDPR-gl_FragCoord.y)/uDPR; vec4 c;
+  if(uCont<=2){
+    if(uPass==0){ vec3 col=backdrop(p);
+      if(p.y>uOpen2.w){ float Ro=uBox.z,k=uBox.w,cx=uBox.x,yc=uLvl.z+uLvl.w; vec2 w=vec2(p.x-cx,(p.y-yc)/k);
+        col*=1.-.6*ss(Ro*1.3,Ro*.97,length(w));
+        vec2 b=vec2(.42,.9)*Ro*1.5; float hh=clamp(dot(w,b)/dot(b,b),0.,1.); col*=1.-.45*ss(Ro*1.2,Ro*.7,length(w-b*hh));
+        if(uCont==0&&uMisc.x>.5){ vec2 e=(w-vec2(.42,.9)*Ro*1.25)/vec2(Ro*.42,Ro*.72); float ca=exp(-dot(e,e)*1.7);
+          float cusp=exp(-sq(length(e*vec2(1.,.6))-.55)*28.)*.6; vec3 tint=exp(-uSig*2.*uBox.y/100.)*(1.-uOpt.x)+uEmit*.4;
+          float lv=clamp((uLvl.z-uLvl.y)/max(1.,uLvl.z-uLvl.x),0.,1.);
+          col+=tint*(ca*.9+cusp)*ss(0.,.3,lv)*(.85+.45*clamp(uWaveE,0.,1.)*caust2(w*.035,uT*.9)); }
+        float u=(p.x-cx)/Ro; if(abs(u)<1.){ float yC=yc+Ro*k*sqrt(1.-u*u); if(p.y>yC){ vec4 r=uCont==0? vesselGlass(vec2(p.x,2.*yC-p.y)) : vesselCut(vec2(p.x,2.*yC-p.y));
+          col=mix(col,r.rgb,r.a*.16*exp(-(p.y-yC)/45.)); } } }
+      vec4 v=uCont==0? vesselGlass(p) : vesselCut(p); col=mix(col,v.rgb,v.a); c=vec4(col,1.); }
+    else c=uCont==0? glassFront(p) : cutFront(p);
+  } else if(uCont==3) c=uPass==0? pondBack(p) : pondFront(p);
+  else c=uPass==0? oceanBack(p) : vec4(0.);
+  if(uPass==0) c.rgb+=(hash(p*uDPR+fract(uT*7.))-.5)/180.;
+  O=c; }`;
+const GL_INST_VS=`#version 300 es
+layout(location=0) in vec2 aC; layout(location=1) in vec4 iA; layout(location=2) in vec4 iB; layout(location=3) in vec4 iC;
+uniform vec2 uRes; out vec2 vQ; flat out vec4 vB; flat out vec4 vC; out float vAA;
+void main(){ float m=1.; if(iB.x<1.5) m=1.+2.2*clamp(iB.y,0.,1.); vec2 hs=iA.zw*m+1.5; vec2 pos=iA.xy+aC*hs;
+  vQ=aC*hs/iA.zw; vB=iB; vC=iC; vAA=1.2/max(1.,min(iA.z,iA.w)); gl_Position=vec4(pos.x/uRes.x*2.-1.,1.-pos.y/uRes.y*2.,0.,1.); }`;
+const GL_INST_FS=`#version 300 es
+precision highp float;
+in vec2 vQ; flat in vec4 vB; flat in vec4 vC; in float vAA; out vec4 O;
+uniform int uLiq; uniform vec3 uScat,uFlash; uniform float uT;
+float sq(float x){ return x*x; }
+float ss(float a,float b,float x){ float t=clamp((x-a)/(b-a),0.,1.); return t*t*(3.-2.*t); }  // smoothstep that is defined for either edge order
+void main(){
+  float kind=vB.x, fl=clamp(vB.y,0.,1.), att=vB.w; vec2 q=vQ; float r=length(q);
+  vec3 c=vec3(0.); float a=0.; vec3 add=vec3(0.);
+  if(kind<.5){ // submerged bubble: transparent core, silvery total-internal-reflection rim, highlight, focused crescent
+    float body=1.-ss(1.-vAA,1.+vAA,r);
+    float rimL=pow(ss(.45,.98,r),2.2); float line=exp(-sq((r-.965)/.035));
+    float hl=exp(-dot(q-vec2(-.36,-.42),q-vec2(-.36,-.42))/.022); float cr=exp(-sq(length(q-vec2(.1,.28))-.5)/.006)*ss(0.,.5,q.y);
+    vec3 silver=uLiq==5? vec3(.15,.05,.02) : mix(uScat*1.7+.1,vec3(.92,.97,1.),.55);
+    c=silver*rimL+vec3(1.)*hl*1.1+vec3(.9,.97,1.)*cr*.35+vec3(.03)*line; a=(rimL*.85+.07+hl+line*.3)*body;
+    if(uLiq==5){ c=vec3(.08,.03,.02)*(1.-hl)+vec3(1.,.6,.3)*hl*.6+vec3(1.,.45,.1)*line*.8; a=body*(.92); }
+    if(uLiq==4){ vec3 n=vec3(q,sqrt(max(0.,1.-r*r))); float lam=max(dot(n,normalize(vec3(-.5,-.6,.7))),0.);
+      c=uScat*(.35+.55*lam)+vec3(.9,.85,.75)*hl*.5; a=body*.8; }
+    c*=body*att; a*=att;
+    add=uFlash*fl*(exp(-sq((r-1.)/.55))*.9+line*.8)*(r>.85?1.:.4);
+  } else if(kind<1.5){ // dome / cap at the surface
+    if(q.y>.04){ discard; }
+    float body=1.-ss(1.-vAA,1.+vAA,r); vec3 n=vec3(q.x,-q.y,sqrt(max(0.,1.-r*r))); float fr=pow(clamp(r,0.,1.),3.);
+    vec3 L=normalize(vec3(-.5,.7,.5)); float spec=pow(max(dot(reflect(-L,n),vec3(0.,0.,1.)),0.),40.);
+    if(uLiq<=1){ float th=.6+.5*(-q.y)+.15*sin(uT*1.3+q.x*3.); vec3 ir=.5+.5*cos(6.2831*(th*1.6+vec3(0.,.33,.67)));
+      c=mix(vec3(.75,.85,.9),ir,.5)*fr+vec3(1.)*spec; a=(.12+.7*fr+spec)*body; }
+    else if(uLiq==5){ vec3 cr=vec3(.09,.04,.03)*(.7+.6*fract(sin(dot(floor(q*6.),vec2(12.9,78.2)))*437.5)); float g=ss(.12,0.,abs(fract(q.x*2.7+q.y*1.9)-.5))*.0+exp(-sq(r-.92)/.004);
+      c=cr+vec3(1.,.45,.1)*g+vec3(.5,.3,.2)*spec; a=body; }
+    else { c=uScat*(.35+.65*max(dot(n,L),0.))+vec3(1.)*spec*.9+uScat*fr*.3; a=body*(uLiq==4?1.:.85); }
+    c*=body; add=uFlash*fl*exp(-sq((r-1.)/.5))*.8;
+  } else if(kind<2.5){ add=uFlash*(1.-ss(0.,1.,r))*fl; }
+  else if(kind<3.5){ float m=(1.-ss(.2,1.,r))*vC.a; c=vC.rgb*m; a=m*(1.-vB.z); }
+  else if(kind<4.5){ float body=1.-ss(1.-vAA,1.+vAA,r); float ring=ss(.55,.95,r); float hl=exp(-dot(q-vec2(-.35,-.4),q-vec2(-.35,-.4))/.04);
+    c=vC.rgb*(ring*.8+.15)+hl; a=(ring*.75+.15+hl)*body*vC.a; c*=body*vC.a; }
+  else { float m=pow(max(0.,1.-r*r),2.)*vC.a; c=vC.rgb*m; a=m; }
+  O=vec4(c+add,clamp(a,0.,1.)); }`;
+
+const GLR={ ok:false, gl:null, cv:null, pS:null, pI:null, loc:new Map(), vao:null, ibuf:null, inst:new Float32Array(8000*12), nInst:0, tex:null, texN:-1, rings:[], rb:new Float32Array(24*4), lastE:0, scale:0, ema:16, lastF:0, slow:0 };
+function glCompile(gl,vs,fs){ const mk=(t,src)=>{ const sh=gl.createShader(t); gl.shaderSource(sh,src); gl.compileShader(sh); if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
+  const p=gl.createProgram(); gl.attachShader(p,mk(gl.VERTEX_SHADER,vs)); gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs)); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; }
+function glU(p,name){ const k=name+'@'+(p===GLR.pS?0:1); let l=GLR.loc.get(k); if(l===undefined){ l=GLR.gl.getUniformLocation(p,name); GLR.loc.set(k,l); } return l; }
+function glInit(){
+  const cv=document.getElementById('tankgl');
+  try{
+    if(/[?&]gl=0/.test(location.search)) throw new Error('disabled by ?gl=0');
+    const gl=cv.getContext('webgl2',{alpha:false,antialias:false,premultipliedAlpha:true,preserveDrawingBuffer:false});
+    if(!gl) throw new Error('WebGL2 not available');
+    GLR.gl=gl; GLR.pS=glCompile(gl,GL_SCENE_VS,GL_SCENE_FS); GLR.pI=glCompile(gl,GL_INST_VS,GL_INST_FS);
+    GLR.vao=gl.createVertexArray(); gl.bindVertexArray(GLR.vao);
+    const qb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,qb); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    GLR.ibuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,GLR.ibuf); gl.bufferData(gl.ARRAY_BUFFER,GLR.inst.byteLength,gl.DYNAMIC_DRAW);
+    for(let i=0;i<3;i++){ gl.enableVertexAttribArray(1+i); gl.vertexAttribPointer(1+i,4,gl.FLOAT,false,48,i*16); gl.vertexAttribDivisor(1+i,1); }
+    gl.bindVertexArray(null);
+    GLR.tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,GLR.tex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    cv.addEventListener('webglcontextlost',e=>{ e.preventDefault(); GLR.ok=false; cv.style.display='none'; });
+    GLR.cv=cv; GLR.ok=true;
+  }catch(e){ console.info('Bubble Foundry: WebGL2 liquid renderer off, using 2D ('+e.message+')'); GLR.ok=false; cv.style.display='none'; }
+}
+const CONT_ID={glass:0,pot:1,tub:2,pond:3,ocean:4};
+/* vessel 3D proportions in px, derived from the 2D geometry (render only) */
+function glVessel(g){
+  const k=S.container, R=(g.x1-g.x0)/2;
+  const wt=k==='glass'?Math.max(3.5,R*0.05):k==='pot'?Math.max(4,R*0.03):Math.max(9,R*0.05);
+  const bt=k==='glass'?Math.max(7,R*0.11):k==='pot'?Math.max(5,R*0.04):Math.max(9,R*0.06);
+  const ry=Math.min(R*0.2,g.H*0.06); return { cx:(g.x0+g.x1)/2, R, Ro:R+wt, k:ry/R, bt, yT:g.bottom-(g.bottom-g.rim)*0.42 };
+}
+function glPush(x,y,rx,ry,kind,flash,aux,att,r,gg,b,a){ if(GLR.nInst>=8000) return; const o=GLR.nInst++*12, I=GLR.inst;
+  I[o]=x; I[o+1]=y; I[o+2]=Math.max(0.7,rx); I[o+3]=Math.max(0.7,ry); I[o+4]=kind; I[o+5]=flash; I[o+6]=aux; I[o+7]=att; I[o+8]=r; I[o+9]=gg; I[o+10]=b; I[o+11]=a; }
+function glDrawInst(gl,W,H,opt){ if(!GLR.nInst) return; const p=GLR.pI; gl.useProgram(p);
+  gl.uniform2f(glU(p,'uRes'),W,H); gl.uniform1i(glU(p,'uLiq'),['water','salt','oil','honey','mud','lava'].indexOf(S.liquid));
+  gl.uniform3fv(glU(p,'uScat'),opt.scat); gl.uniform3fv(glU(p,'uFlash'),S.liquid==='lava'?[1.0,0.6,0.24]:[0.25,0.72,0.95]); gl.uniform1f(glU(p,'uT'),sim.time);
+  gl.bindVertexArray(GLR.vao); gl.bindBuffer(gl.ARRAY_BUFFER,GLR.ibuf); gl.bufferSubData(gl.ARRAY_BUFFER,0,GLR.inst,0,GLR.nInst*12);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,GLR.nInst); gl.bindVertexArray(null); GLR.nInst=0; }
+function glScene(gl,W,H,g,V,opt,pass){ const p=GLR.pS; gl.useProgram(p); const c=g.c, ci=CONT_ID[S.container]??0;
+  gl.uniform2f(glU(p,'uRes'),W,H); gl.uniform1f(glU(p,'uDPR'),GLR.gl.drawingBufferWidth/W); gl.uniform1f(glU(p,'uT'),sim.time);
+  gl.uniform1i(glU(p,'uCont'),ci); gl.uniform1i(glU(p,'uPass'),pass); gl.uniform1i(glU(p,'uLiq'),['water','salt','oil','honey','mud','lava'].indexOf(S.liquid));
+  if(V) gl.uniform4f(glU(p,'uBox'),V.cx,V.R,V.Ro,V.k);
+  gl.uniform4f(glU(p,'uLvl'),g.rim,g.surf,g.bottom,V?V.bt:0);
+  const has=c.open?1:(sim.fill>0.01?1:0);
+  gl.uniform4f(glU(p,'uMisc'),has,sim.fill,S.boil.on?S.boil.heat:0,sim.liquidDepth());
+  if(g.pond) gl.uniform4f(glU(p,'uOpen'),g.pond.cx,g.pond.yTop,g.pond.yB,g.pond.hwT); else gl.uniform4f(glU(p,'uOpen'),W/2,g.surf,g.bottom,W/2);
+  gl.uniform4f(glU(p,'uOpen2'),g.pond?g.pond.hwB:W/2,H*0.07,0.1,V?V.yT:0);
+  gl.uniform3fv(glU(p,'uSig'),opt.sig); gl.uniform3fv(glU(p,'uScat'),opt.scat); gl.uniform3fv(glU(p,'uEmit'),opt.emit);
+  gl.uniform4f(glU(p,'uOpt'),opt.turb,opt.gloss,opt.F0,opt.rip);
+  gl.uniform1f(glU(p,'uCaust'),opt.caust); gl.uniform1f(glU(p,'uWaveE'),GLR.lastE); gl.uniform1f(glU(p,'uWaveN'),FX.n); gl.uniform1f(glU(p,'uSpace'),S.space==='cave'?1:0);
+  gl.uniform2f(glU(p,'uX01'),g.x0,g.x1);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,GLR.tex); gl.uniform1i(glU(p,'uWave'),0);
+  gl.uniform4fv(glU(p,'uRing'),GLR.rb); gl.uniform2f(glU(p,'uRingK'),opt.ringK,opt.ringV); gl.uniform1i(glU(p,'uNRing'),Math.min(24,GLR.rings.length));
+  gl.drawArrays(gl.TRIANGLES,0,3); }
+
+function drawTankGL(){
+  const {W,H}=fitCanvas(tank,tctx); tctx.clearRect(0,0,W,H);
+  const g=G=computeGeom(W,H), t=sim.time, look=LOOK[S.liquid]||LOOK.water, opt=GL_OPT[S.liquid]||GL_OPT.water, gl=GLR.gl, cv=GLR.cv;
+  const dtF=clamp(t-FX.lastT,0,0.05); FX.lastT=t;
+  waveEnsure(g); waveFeed(g,look,dtF); specksUpdate(look,dtF,g);
+  const V=g.open?null:glVessel(g), ci=CONT_ID[S.container]??0;
+  // adaptive resolution: if frames stay slow for ~1 s, render the liquid at a lower pixel density (never below 0.75×)
+  const nowF=performance.now(); if(GLR.lastF){ const d=Math.min(100,nowF-GLR.lastF); GLR.ema+=(d-GLR.ema)*0.05; } GLR.lastF=nowF;
+  const top=Math.min(DPR,2); if(!GLR.scale||GLR.dpr!==DPR){ GLR.scale=top; GLR.dpr=DPR; }
+  if(!document.hidden){ if(GLR.ema>24){ if(++GLR.slow>60&&GLR.scale>0.76){ GLR.scale=Math.max(0.75,GLR.scale*0.8); GLR.slow=0; GLR.ema=16; } }
+    else if(GLR.ema<13&&GLR.scale<top){ if(++GLR.slow<-240){ GLR.scale=Math.min(top,GLR.scale*1.25); GLR.slow=0; } else GLR.slow-=2; } else GLR.slow=0; }
+  const cw=Math.max(1,Math.round(W*GLR.scale)), ch=Math.max(1,Math.round(H*GLR.scale));
+  if(cv.width!==cw||cv.height!==ch){ cv.width=cw; cv.height=ch; }
+  gl.viewport(0,0,cv.width,cv.height);
+  // wave field → texture; wave energy drives caustic sparkle
+  gl.bindTexture(gl.TEXTURE_2D,GLR.tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.R16F,FX.n+1,1,0,gl.RED,gl.FLOAT,FX.h);
+  let e=0; for(let i=1;i<FX.n;i++) e+=Math.abs(FX.h[i+1]-FX.h[i-1]); GLR.lastE+=(Math.min(1,e/FX.n*1.2)-GLR.lastE)*Math.min(1,dtF*3);
+  // ring ripples on the surface plane (world px: x, depth z; ring age, amplitude)
+  const zR=g.open?(H*0.07/0.1):V.R, zMin=(g.open||ci>0)?-1:-1, zMax=(g.open||ci>0)?0:1;
+  const rings=GLR.rings; for(let k=rings.length-1;k>=0;k--) if(t-rings[k].t0>2.4) rings.splice(k,1);
+  for(let k=0;k<24;k++){ const r=rings[rings.length-1-k], o=k*4; if(!r){ GLR.rb[o+3]=0; continue; } GLR.rb[o]=g.x0+r.x*(g.x1-g.x0); GLR.rb[o+1]=clamp(r.z,zMin,zMax)*zR; GLR.rb[o+2]=t-r.t0; GLR.rb[o+3]=r.amp; }
+  // pass 0: set, vessel, liquid
+  gl.disable(gl.BLEND); glScene(gl,W,H,g,V,opt,0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  // specks inside the liquid
+  const dep=g.bottom-g.surf, kind=look.specks;
+  if(g.open||sim.fill>0.03) for(const p of FX.specks){ const x=g.toX(p.x,p.y), y=g.surf+p.y*dep;
+    const tw=Math.pow(Math.max(0,Math.sin(t*1.3+p.ph*3)),10);
+    if(kind==='dust'||kind==='plankton') glPush(x,y,p.s*0.9,p.s*0.9,3,0,0,1, kind==='dust'?0.86:0.75, kind==='dust'?0.93:1.0, kind==='dust'?1.0:0.86, 0.10+0.12*(1-p.y)+0.5*tw*(1-p.y));
+    else if(kind==='droplet') glPush(x,y,p.s*1.3,p.s*1.3,4,0,0,1,1.0,0.88,0.55,0.35);
+    else if(kind==='micro') glPush(x,y,p.s*0.9,p.s*0.9,4,0,0,1,1,0.96,0.86,0.55);
+    else if(kind==='sediment') glPush(x,y,p.s*1.1,p.s*0.9,3,0,0,1,0.62,0.5,0.34,0.25+0.35*p.y);
+    else if(kind==='ember'){ const f=0.5+0.5*Math.sin(t*9+p.ph*7); glPush(x,y,p.s*2.2,p.s*2.2,3,0,1,1,1.0,0.75,0.35,0.35+0.4*f); }
+  }
+  // bubbles, domes, collapse flashes
+  const ri=V?V.R:1;
+  for(let i=0;i<sim.np;i++){
+    const k=sim.pk[i], r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i],sim.py[i]); const y=g.toY(sim.py[i]);
+    const age=t-sim.pt0[i], fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
+    if(k===2){ const cr=rp*(1+0.8*sim.pdome[i]); glPush(x,g.surf+waveAt(sim.px[i])-0.5,cr,cr*(0.75+0.35*sim.pdome[i]),1,fl,0,1,0,0,0,0); continue; }
+    if(k===3){ glPush(x,y,4,4,2,Math.max(0,1-sim.pl[i]/0.08),0,1,0,0,0,0); continue; }
+    const rmm=r*1e3, ob=smoothstep(1.5,6,rmm), wob=Math.sin(sim.pw[i]*1.7); x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
+    if(V&&ci>0){ const cr=ci===1?V.R*0.07:V.R*0.32, y0=g.bottom-cr; let lim=V.R-rp-1; if(y>y0) lim=Math.min(lim,V.R-cr+Math.sqrt(Math.max(0,cr*cr-(y-y0)*(y-y0)))-rp-1); x=V.cx+clamp(x-V.cx,-Math.max(0,lim),Math.max(0,lim)); }
+    let att=1; if(ci===0){ const u=(x-V.cx)/ri, si=Math.sqrt(Math.max(0,1-u*u)); const s=(opt.sig[0]+opt.sig[1]+opt.sig[2])/3; att=Math.exp(-s*ri*si/100)*(1-0.6*opt.turb)+0.25; }
+    else if(opt.turb>0.5) att=0.6;
+    glPush(x,y,rp*(1+0.2*ob+0.05*ob*wob),rp*(1-0.16*ob-0.05*ob*wob),0,fl,0,Math.min(1,att),0,0,0,0);
+  }
+  // foam riding the surface plane
+  const ryS=g.open?H*0.07:V.R*V.k;
+  for(let k=FX.foam.length-1;k>=0;k--){ const f=FX.foam[k]; f.life+=dtF; f.x+=f.vx*dtF; f.vx*=Math.exp(-dtF*1.5); if(f.life>f.max||f.x<0||f.x>1||(!g.open&&sim.fill<0.03)){ FX.foam.splice(k,1); continue; }
+    const a=Math.min(1,f.life*8)*(1-f.life/f.max); let z=f.z??0; if(g.open||ci>0) z=-Math.abs(z); const fc=look.foam;
+    glPush(g.x0+f.x*(g.x1-g.x0),g.surf+waveAt(f.x)+z*ryS*0.9-f.r*0.4,f.r,f.r*0.8,4,0,0,1,fc[0]/255,fc[1]/255,fc[2]/255,0.85*a); }
+  glDrawInst(gl,W,H,opt);
+  // pass 1: front glass, cut faces, pond soil
+  glScene(gl,W,H,g,V,opt,1);
+  // steam over a hot pot, heat shimmer over lava (in front of everything)
+  const hot=(S.boil.on&&S.boil.heat>0.45&&!look.glow&&ci===1)?(S.boil.heat-0.45)/0.55:(look.glow?0.6:0);
+  if(hot>0&&Math.random()<hot*dtF*14) FX.steam.push({x:g.x0+Math.random()*(g.x1-g.x0),y:g.surf-4,r:8+Math.random()*12,life:0,max:1.8+Math.random()*1.8,vx:(Math.random()-0.5)*10});
+  for(let k=FX.steam.length-1;k>=0;k--){ const p=FX.steam[k]; p.life+=dtF; if(p.life>p.max){ FX.steam.splice(k,1); continue; }
+    p.y-=dtF*(26+p.life*10); p.x+=p.vx*dtF+Math.sin(p.life*3+k)*0.3; const a=Math.sin(Math.PI*p.life/p.max)*(look.glow?0.07:0.10), R=p.r*(1+p.life*0.9);
+    if(look.glow) glPush(p.x,p.y,R,R,5,0,0,1,1.0,0.6,0.3,a); else glPush(p.x,p.y,R,R,5,0,0,1,0.9,0.94,0.97,a); }
+  if(FX.steam.length>120) FX.steam.splice(0,FX.steam.length-120);
+  glDrawInst(gl,W,H,opt);
+  drawOverlay(tctx,g,t,W,H,look);
+}
+
+function glRing(x,z,t0,amp){ const r=GLR.rings; if(r.length>=24) r.shift(); r.push({x,z,t0,amp}); }
 
 /* ---------- spectrogram ---------- */
 function specColor(v){ // v 0..1 → dark → blue → cyan → white
@@ -1499,11 +1949,13 @@ function el(tag,cls,html){ const e=document.createElement(tag); if(cls) e.classN
 function slider(parent,o){
   const w=el('div','ctl'), row=el('div','row'), lab=el('label',null,o.label), val=el('span','val'), inp=el('input');
   inp.type='range'; inp.min=0; inp.max=1000; inp.step=1; row.append(lab,val); w.append(row,inp); parent.appendChild(w);
-  const toV=p=>{ let v=o.log? o.min*Math.pow(o.max/o.min,p/1000) : o.min+(o.max-o.min)*p/1000; if(o.step) v=Math.round(v/o.step)*o.step; return v; };
-  const toP=v=>o.log? Math.log(v/o.min)/Math.log(o.max/o.min)*1000 : (v-o.min)/(o.max-o.min)*1000;
+  // o.range() may give a per-container {min,max,log,step}; o.get/o.set replace the plain settings key
+  const rg=()=>o.range?o.range():o;
+  const toV=p=>{ const r=rg(); let v=r.log? r.min*Math.pow(r.max/r.min,p/1000) : r.min+(r.max-r.min)*p/1000; if(r.step) v=Math.round(v/r.step)*r.step; return clamp(v,Math.min(r.min,r.max),Math.max(r.min,r.max)); };
+  const toP=v=>{ const r=rg(); return clamp(r.log? Math.log(v/r.min)/Math.log(r.max/r.min)*1000 : (v-r.min)/(r.max-r.min)*1000,0,1000); };
   const show=v=>{ val.textContent=o.fmt?o.fmt(v):String(v); };
-  inp.addEventListener('input',()=>{ const v=toV(+inp.value); setK(o.key,v); show(v); o.on&&o.on(v); changed(); });
-  const c={ sync(){ const v=getK(o.key); inp.value=toP(v); show(v); if(o.disabled) inp.disabled=o.disabled(); }, show, inp };
+  inp.addEventListener('input',()=>{ const v=toV(+inp.value); if(o.set) o.set(v); else setK(o.key,v); show(v); o.on&&o.on(v); changed(); if(o.get) c.sync(); });
+  const c={ sync(){ const v=o.get?o.get():getK(o.key); inp.value=toP(v); show(v); if(o.disabled) inp.disabled=o.disabled(); }, show, inp };
   controls.push(c); c.sync(); return c;
 }
 function toggle(parent,o){
@@ -1564,9 +2016,21 @@ select($('secLiquid'),{key:'liquid',label:'Liquid',options:Object.entries(LIQUID
 const liqHint=hint($('secLiquid'),'');
 header($('secVessel'),'Container & space');
 select($('secVessel'),{key:'container',label:'Container',options:Object.entries(CONTAINERS).map(([k,v])=>[k,v.name]),
-  on:v=>{ const c=CONTAINERS[v]; if(c.open) S.depth=c.defDepth; else sim.fill=S.fill=clamp(S.fill,0.05,0.9); }});
-slider($('secVessel'),{key:'depth',label:'Depth',min:0.1,max:30,log:true,step:0.01,fmt:v=>sim.cont().open? (v<1?(v*100).toFixed(0)+' cm':v.toFixed(2)+' m') : 'fill depth',disabled:()=>!sim.cont().open});
-const fillCtl=slider($('secVessel'),{key:'fill',label:'Fill level',min:0,max:0.97,step:0.005,fmt:v=>sim.cont().open?'—':Math.round(v*100)+' %',disabled:()=>!!sim.cont().open,on:v=>{ sim.fill=v; }});
+  on:v=>{ const c=CONTAINERS[v]; if(c.open) S.depth=c.defDepth; else sim.fill=S.fill=clamp(S.fill,0.05,0.9); depthCtl.sync(); fillCtl.sync(); }});
+/* Depth and Fill level are two views of one quantity and both work in every container:
+   vessels: depth = fill × rim height; pond: fill = depth / basin depth; ocean: fill = position on the log depth range. */
+const fmtDepth=v=>v<1?(v*100).toFixed(v<0.1?1:0)+' cm':v.toFixed(2)+' m';
+const openFill=d=>{ const c=sim.cont(); return c===CONTAINERS.pond? d/c.maxD : Math.log(d/c.minD)/Math.log(c.maxD/c.minD); };
+const openDepth=f=>{ const c=sim.cont(); return c===CONTAINERS.pond? Math.max(c.minD,f*c.maxD) : c.minD*Math.pow(c.maxD/c.minD,f); };
+const depthCtl=slider($('secVessel'),{key:'depth',label:'Depth',
+  range:()=>{ const c=sim.cont(); return c.open? {min:c.minD,max:c.maxD,log:c!==CONTAINERS.pond,step:0.01} : {min:0.002,max:0.97*c.rimH,log:false,step:0.001}; },
+  get:()=>sim.cont().open? S.depth : sim.fill*sim.cont().rimH,
+  set:v=>{ const c=sim.cont(); if(c.open) S.depth=clamp(v,c.minD,c.maxD); else sim.fill=S.fill=clamp(v/c.rimH,0,0.97); },
+  on:()=>fillCtl.sync(), fmt:fmtDepth});
+const fillCtl=slider($('secVessel'),{key:'fill',label:'Fill level',min:0,max:1,step:0.005,
+  get:()=>sim.cont().open? clamp(openFill(S.depth),0,1) : sim.fill,
+  set:v=>{ const c=sim.cont(); if(c.open) S.depth=clamp(openDepth(v),c.minD,c.maxD); else sim.fill=S.fill=clamp(v,0,0.97); },
+  on:()=>depthCtl.sync(), fmt:v=>Math.round(v*100)+' %'});
 const rf=el('button',null,'Empty vessel'); rf.style.marginTop='4px'; $('secVessel').appendChild(rf); rf.addEventListener('click',()=>{ sim.fill=S.fill=0.04; changed(); syncUI(); });
 select($('secVessel'),{key:'space',label:'Space',options:Object.entries(SPACES).map(([k,v])=>[k,v.name])});
 header($('secListener'),'Listener');
@@ -1588,8 +2052,10 @@ const presetSel=$('preset');
 function applySettings(obj,name){
   const keep={master:S.master,seed:S.seed};
   const n=deepMerge(clone(DEFAULT_SETTINGS),obj); if(name){ n.master=keep.master; n.seed=keep.seed; }
+  if(!CONTAINERS[n.container]) n.container=DEFAULT_SETTINGS.container; if(!LIQUIDS[n.liquid]) n.liquid=DEFAULT_SETTINGS.liquid;
+  n.fill=Number.isFinite(+n.fill)?clamp(+n.fill,0,0.97):DEFAULT_SETTINGS.fill; n.depth=Number.isFinite(+n.depth)&&+n.depth>0?+n.depth:CONTAINERS[n.container].defDepth||1;
   for(const k of Object.keys(S)) delete S[k]; Object.assign(S,n);
-  const c=CONTAINERS[S.container]; if(c.open&&!(obj&&obj.depth)) S.depth=c.defDepth;
+  const c=CONTAINERS[S.container]; if(c.open&&!(obj&&obj.depth)) S.depth=c.defDepth; if(c.open) S.depth=clamp(S.depth,c.minD,c.maxD);
   sim.s=S; sim.fill=S.fill; sim.faucet.active=false; sim.faucet.latched=false; sim.timers.drip=0.2;
   S._preset=name||'';
   changed(); syncUI();
@@ -1673,7 +2139,7 @@ function readouts(){
   const pk=st.peak||0, db=pk>0?20*Math.log10(pk):-90; document.querySelector('#meter i').style.width=clamp((db+48)/48*100,0,100)+'%';
   const vf=Audio.ready?st.voices/1024:0; document.querySelector('#vmeter i').style.width=(vf*100)+'%'; $('vmeterVal').textContent=Audio.ready?`${st.voices}+${st.noise}`:'—';
   if(st.load!=null){ document.querySelector('#cmeter i').style.width=clamp(st.load*100,0,100)+'%'; $('cmeterVal').textContent=Math.round(st.load*100)+' %'+(st.measured?'':' (est.)'); }
-  if(!sim.cont().open&&Math.abs(S.fill-sim.fill)>0.004){ S.fill=sim.fill; fillCtl.sync(); }
+  if(!sim.cont().open&&Math.abs(S.fill-sim.fill)>0.004){ S.fill=sim.fill; fillCtl.sync(); depthCtl.sync(); }
 }
 
 /* ---------- main loop ---------- */
@@ -1691,7 +2157,7 @@ function tick(){
 setInterval(tick,15);   // sim runs on a timer, not rAF, so ambient sources keep going in a background tab
 function frame(){
   tick();
-  drawTank(); drawSpec(); drawCurve();
+  if(GLR.ok) drawTankGL(); else drawTank(); drawSpec(); drawCurve();
   const now=performance.now(); if(now-lastUI>100){ lastUI=now; hud(); readouts(); if(Audio.rec) $('recTime').textContent=fmtTime((now-Audio.rec.t0)/1000); }
   requestAnimationFrame(frame);
 }
@@ -1806,6 +2272,7 @@ window.BF={
 
 syncUI(); setTool(S.tool);
 new ResizeObserver(()=>{ DPR=window.devicePixelRatio||1; }).observe(document.body);
+glInit();
 requestAnimationFrame(frame);
 </script>
 </body>

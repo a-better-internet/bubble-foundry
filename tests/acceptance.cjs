@@ -8,7 +8,8 @@ const ok = (id, pass, detail) => { results.push({ id, pass: !!pass, detail }); c
 async function openPage(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errs = [];
-  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.text()); });
+  // Chrome's own GPU-driver performance notes (readback of the WebGL canvas for headless compositing) are not page errors
+  page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/GL Driver Message \(OpenGL, Performance/.test(m.text())) errs.push(m.text()); });
   page.on('pageerror', e => errs.push('pageerror: ' + e.message));
   await page.goto(url); await page.waitForTimeout(400);
   return { page, errs };
@@ -200,6 +201,8 @@ async function openPage(browser, url) {
 
   // ---------- M5.1 live record 5 s ----------
   await page.evaluate(() => BF.applyPreset('Rain on a pond'));
+  // the recording must span exactly the time between the Record and Stop clicks as the page received them
+  await page.evaluate(() => { window.__recT = []; document.getElementById('recBtn').addEventListener('click', () => window.__recT.push(performance.now()), true); });
   await page.click('#recBtn'); await page.waitForTimeout(4950); await page.click('#recBtn');
   await page.waitForFunction(() => document.querySelectorAll('#exports a').length > 0, null, { timeout: 5000 });
   const m51 = await page.evaluate(async () => {
@@ -210,9 +213,9 @@ async function openPage(browser, url) {
     const dc = async suf => { const l = links.find(x => x.download.endsWith(suf)); const b = await (await fetch(l.href)).arrayBuffer(); return (await ac.decodeAudioData(b)); };
     const st = await Promise.all(['_bubbles.wav', '_splash.wav', '_vessel.wav'].map(dc)); let stemErr = 0;
     for (let c = 0; c < 2; c++) { const m = dec.getChannelData(c), a = st[0].getChannelData(c), b = st[1].getChannelData(c), v = st[2].getChannelData(c); for (let i = 0; i < m.length; i++) stemErr = Math.max(stemErr, Math.abs(m[i] - a[i] - b[i] - v[i])); }
-    return { stemErr, riff: String.fromCharCode(...new Uint8Array(buf, 0, 4)), bits: dv.getUint16(34, true), ch: dv.getUint16(22, true), sr: dv.getUint32(24, true), dur: dec.duration, files: links.map(l => l.download), rms: Math.sqrt(e / d.length) };
+    return { span: (window.__recT[1] - window.__recT[0]) / 1000, stemErr, riff: String.fromCharCode(...new Uint8Array(buf, 0, 4)), bits: dv.getUint16(34, true), ch: dv.getUint16(22, true), sr: dv.getUint32(24, true), dur: dec.duration, files: links.map(l => l.download), rms: Math.sqrt(e / d.length) };
   });
-  ok('M5.1', m51.riff === 'RIFF' && m51.bits === 24 && m51.ch === 2 && m51.sr === 48000 && m51.stemErr < 1e-4 && Math.abs(m51.dur - 5) < 0.1 && m51.rms > 1e-4, JSON.stringify(m51));
+  ok('M5.1', m51.riff === 'RIFF' && m51.bits === 24 && m51.ch === 2 && m51.sr === 48000 && m51.stemErr < 1e-4 && Math.abs(m51.dur - m51.span) < 0.1 && Math.abs(m51.dur - 5) < 0.5 && m51.rms > 1e-4, JSON.stringify(m51));
 
   // ---------- M5.5 presets ----------
   const m55 = await page.evaluate(() => { const out = {}; for (const [name, p] of Object.entries(BF.PRESETS)) { BF.applyPreset(name);

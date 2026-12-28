@@ -176,7 +176,7 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 5. (E) Filling a glass gives a rising-pitch pour that matches the picture. Air↔hydrophone has no clicks.
 
 **M5 — Ship**
-1. (T) Record for 5 s, then stop. The result is a valid RIFF/WAVE 24-bit stereo file of 5 s ±0.1 s that decodes with `decodeAudioData`.
+1. (T) Record for about 5 s, then stop. The result is a valid RIFF/WAVE 24-bit stereo file that decodes with `decodeAudioData`. Its length matches the time between the Record and Stop clicks as the page received them, ±0.1 s, and is within 5 s ±0.5 s. *(Reworded 2026-12-28: the recorder records exactly what was played between the two clicks; how late a scripted click lands is test-harness latency.)*
 2. (T) For a 60 s swamp loop export: length is exactly 60·48000 frames. In both channels |out[0] − out[N−1]| is ≤ 3× the median adjacent-sample difference, and the level of the 2 s window centred on the seam lies within the 10th–90th percentile of all 2 s windows (±0.5 dB). (Sparse gloops make 50 ms RMS comparisons meaningless.)
 3. (T) The same seed gives bit-identical exports.
 4. (T) Stems: bubbles + splash + vessel = mix, with max abs error < 1e-4 (rendered and recorded).
@@ -285,3 +285,46 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
   - A pre-rendered dome sprite and batched glint strokes (perf, not yet measured).
   - A WebGL2 body shader, as a possible later upgrade.
 - **Screenshots**: `docs/screenshot_liquid_before_*.png` (before), `docs/screenshot_liquid_*.png` (after).
+
+### 2.15 Realistic liquid round: WebGL2 renderer, 3D vessels, working depth/fill (2026-12-28)
+User feedback on §2.14: the depth and fill sliders "don't work", the liquid needed to look much more realistic, the light rays looked bad, and the container looked flat.
+- **Depth / Fill level (bug fix)**:
+  - **Before:** in every container one of the two sliders was greyed out, and in open water Depth changed the sound but nothing on screen.
+  - **Now:** both sliders work in every container and stay linked.
+  - **Vessels:** depth = fill × rim height (cm).
+  - **Pond:** the water level rises in a fixed basin. Fill = depth / 1.6 m.
+  - **Ocean:** the seabed rises into view as the depth gets shallower, on a log scale from 0.5 to 30 m.
+  - **Ranges:** `CONTAINERS` gains `minD`/`maxD` for open water. Vessel geometry gets more bottom padding (13 % instead of 6 %) to leave room for the 3D base and table.
+- **Renderer**: a WebGL2 scene shader now draws the tank. The old 2D canvas renderer remains as the fallback (no WebGL2, or `?gl=0`). The 2D `#tank` canvas stays on top for tools, the HUD, faucet, drops, rain, flames, the scale and the mic. Everything is render-only, as in §2.14.
+  - **Glass**: a transparent cylinder seen from slightly above.
+    - Absorption follows the chord length through the liquid (Beer–Lambert, `GL_OPT.sig`). The background is flipped and magnified by the liquid lens.
+    - Dark total-internal-reflection edges, a focused back-light band, a meniscus and studio soft-box reflections.
+    - A glossy table with a contact shadow, a cast shadow, a tinted lens caustic and a reflection of the vessel.
+  - **Pot / tub**: cutaways (front half removed). They show the cut wall and floor faces with bevels, the top of the rim, and a concave brushed-steel or porcelain inner back wall seen through the liquid. The pot has handles.
+  - **Surface**: the liquid top is a 3D plane with Fresnel reflection of the environment and specular glints.
+    - The 1-D wave field (a texture) and up to 24 ring ripples bend it. Ripples come from bursts, drops and rain, with wavelength and speed set per liquid.
+    - Lava gets crust plates with glowing cracks.
+  - **Open water**: the pond is a basin cut into layered soil with stones, under a blue-hour sky. The ocean has a seabed: a lit sand plane on top of a cut face of sand.
+  - **Caustics**: domain-warped Voronoi line networks, drawn only on surfaces (inner floor, back wall, seabed, table). **No light rays** (removed from the 2D fallback too).
+  - **Bubbles**: instanced quads with a transparent core, a silvery rim and a highlight.
+    - Inside the glass they are attenuated by the liquid in front of them.
+    - Domes show thin-film colour on water; on mud and lava they are opaque. Mud bubbles are dull bumps.
+    - The flash is an additive halo in the accent colour (warm on lava).
+- **Scattering model**: lit scatter colour × (1 − mean transmittance). This replaces a per-channel weighting that turned honey olive.
+- **Performance**: adaptive resolution. If the frame time averages over 24 ms for about 60 frames, the liquid renders at 0.8× density, never below 0.75×.
+- **Test changes**:
+  - M1.1 and the smoke test ignore Chrome's "GL Driver Message (OpenGL, Performance)" notes. Headless compositing reads the WebGL canvas back, and Chrome logs a note each time; these are not page errors.
+  - **M5.1 is reworded in §5.** The recorded length must match the span between the Record and Stop clicks as the page received them (±0.1 s) and lie within 5 ±0.5 s. It is no longer compared with the test's scripted delay, because with software GL the scripted Stop click can land late.
+  - **New `tests/sliders.cjs`:** Depth and Fill move the drawn level in every container. The 2D fallback (`?gl=0`) loads with no errors or warnings.
+- **Not verified**: speed on a real GPU; the headless browser uses software GL.
+- **Screenshots**: `docs/screenshot_r1_*.png` (previous round), `docs/screenshot_r2_*.png` (this round).
+- **Reviewer fixes**:
+  - **Pond:** sim x now spans the basin width at each depth (`toX(x, yf)`, inverted by `toSim`), so bubbles and their flashes never sit inside the soil (M1.7).
+  - **Pot and tub:** bubbles are kept clear of the rounded floor corners.
+  - **Loaded presets:** an unknown container or liquid, and a non-numeric or out-of-range fill or depth, are corrected before they reach the sim.
+  - **Fallback notice:** it is `console.info`, not a warning (M1.1).
+  - **Slider readouts:** they show the value actually applied after clamping.
+  - **Adaptive resolution:** it follows DPR changes, ignores hidden tabs, and recovers when frames are fast again.
+  - **Shaders:** they use an order-safe `ss()` instead of `smoothstep` with reversed edges, which GLSL leaves undefined.
+  - **Heat strip:** it shows under open water in the WebGL path.
+- **Deferred**: a shared per-container cross-section profile driving both the drawing and the mapping.
