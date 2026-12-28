@@ -2,7 +2,7 @@
  {
   "id": "M1.2",
   "pass": true,
-  "detail": "{\"pre\":{\"audio\":\"none\",\"adv\":0.3083333333333327,\"overlay\":true},\"post\":{\"audio\":\"running\",\"overlay\":false}}"
+  "detail": "{\"pre\":{\"audio\":\"none\",\"adv\":0.29999999999999943,\"overlay\":true},\"post\":{\"audio\":\"running\",\"overlay\":false}}"
  },
  {
   "id": "M1.3",
@@ -82,12 +82,12 @@
  {
   "id": "M2.5",
   "pass": true,
-  "detail": "offline render 14.38× real time at max rain + boil (32754 events)"
+  "detail": "offline render 14.72× real time at max rain + boil (32754 events)"
  },
  {
   "id": "M5.2",
   "pass": true,
-  "detail": "N=2880000, seam jump 1.76e-4 vs median step 5.26e-4, seam window -28.5 dB within [-29.8, -23.4]; loop rms -25.9 dBFS peak -4.6 dBFS; rendered in 0.6 s"
+  "detail": "N=2880000, seam jump 1.76e-4 vs median step 5.26e-4, seam window -28.5 dB within [-29.8, -23.4]; loop rms -25.9 dBFS peak -4.6 dBFS; rendered in 0.5 s"
  },
  {
   "id": "M5.3",
@@ -102,7 +102,7 @@
  {
   "id": "M5.1",
   "pass": true,
-  "detail": "{\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.0s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_vessel.wav\"],\"rms\":0.017171268772919517}"
+  "detail": "{\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.0s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.0s_vessel.wav\"],\"rms\":0.015973295401518397}"
  },
  {
   "id": "M5.5",

@@ -1084,59 +1084,319 @@ function computeGeom(W,H){
 }
 let G=null, pointer={x:-1,y:-1,in:false};
 
-function surfaceAt(px,g,t){
-  let y=0; for(const r of sim.ripples){ const age=t-r.t; if(age<0) continue; const rx=g.toX(r.x); const d=Math.abs(px-rx); const front=age*140;
-    if(d>front+30) continue; y+=r.amp*4*Math.exp(-age*2.2)*Math.exp(-Math.max(0,d-front)*0.08)*Math.sin(d*0.12-age*18)*Math.exp(-d*0.004); }
-  return clamp(y,-10,10);
-}
-function liquidRGBA(a,dk=0){ const c=sim.liq().color; return `rgba(${Math.round(c[0]*(1-dk))},${Math.round(c[1]*(1-dk))},${Math.round(c[2]*(1-dk))},${a})`; }
+/* ---------- liquid look (render only: no effect on the sound) ----------
+   top/deep: colour just under the surface and at depth (absorption with depth).
+   c2/damp: surface wave speed² and damping per substep, so viscous liquids carry slow, heavy waves.
+   caust/shafts: underwater light. menis: meniscus height at walls, px. All values are visual [tune]. */
+const LOOK = {
+  water: { top:[86,176,222], deep:[5,28,56],  aTop:0.50, aDeep:0.93, c2:0.32, damp:0.016, caust:1.0, shafts:1.0, specks:'dust',     nSpecks:90,  mirror:1.0,  menis:4, grain:0,    foam:[236,248,255], line:'rgba(214,240,255,0.9)' },
+  salt:  { top:[70,168,188], deep:[3,32,50],  aTop:0.55, aDeep:0.95, c2:0.32, damp:0.015, caust:0.9, shafts:1.1, specks:'plankton', nSpecks:130, mirror:1.0,  menis:4, grain:0,    foam:[232,250,248], line:'rgba(210,245,245,0.9)' },
+  oil:   { top:[240,200,84], deep:[92,54,6],  aTop:0.62, aDeep:0.95, c2:0.22, damp:0.045, caust:0.7, shafts:0.6, specks:'droplet',  nSpecks:46,  mirror:0.85, menis:3, grain:0.03, foam:[255,238,176], line:'rgba(255,236,170,0.9)' },
+  honey: { top:[255,190,58], deep:[124,48,4], aTop:0.85, aDeep:0.98, c2:0.10, damp:0.13,  caust:0.45,shafts:0.5, specks:'micro',    nSpecks:70,  mirror:0.6,  menis:7, grain:0.05, foam:[255,228,150], line:'rgba(255,224,140,0.95)' },
+  mud:   { top:[116,93,62], deep:[24,17,10],  aTop:0.97, aDeep:1.0,  c2:0.12, damp:0.09,  caust:0,   shafts:0,   specks:'sediment', nSpecks:220, mirror:0.4,  menis:2, grain:0.12, foam:[150,128,96],  line:'rgba(205,180,135,0.75)' },
+  lava:  { top:[255,182,70], deep:[136,16,0], aTop:1.0,  aDeep:1.0,  c2:0.07, damp:0.11,  caust:0,   shafts:0,   specks:'ember',    nSpecks:60,  mirror:0,    menis:0, grain:0.08, foam:[50,26,18],    line:'rgba(255,222,130,0.95)', glow:true },
+};
+const FX={ n:0, h:null, v:null, xs:null, ys:null, yf:null, yb:null, cont:'', lastRip:-1, lastRain:0, specks:[], speckKey:'', foam:[], steam:[], crust:null,
+  grain:null, sprites:{}, lastT:0, handPrev:null, acc:0 };
+const rgba=(c,a)=>`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+const mixC=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
 
-function drawTank(){
-  const {W,H}=fitCanvas(tank,tctx); const g=G=computeGeom(W,H), ctx=tctx, t=sim.time, liq=sim.liq(), c=g.c;
-  // background
-  const bg=ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0e1c26'); bg.addColorStop(1,'#08111a'); ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
-  if(S.space==='cave'){ ctx.fillStyle='rgba(30,26,22,0.55)'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=W;x+=W/14) ctx.lineTo(x,22+14*Math.sin(x*0.05)+10*Math.sin(x*0.13)); ctx.lineTo(W,0); ctx.fill(); }
-  // rain streaks
-  if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.28)'; ctx.lineWidth=1; ctx.beginPath(); const n=Math.min(140,S.rain.rate/6);
-    for(let i=0;i<n;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1,y+9); } ctx.stroke(); }
-  // liquid body with surface
-  const step=4, pts=[];
-  for(let x=g.x0;x<=g.x1+0.1;x+=step) pts.push([x,g.surf+surfaceAt(x,g,t)]);
-  const lg=ctx.createLinearGradient(0,g.surf,0,g.bottom); lg.addColorStop(0,liquidRGBA(liq.alpha*0.8)); lg.addColorStop(1,liquidRGBA(Math.min(1,liq.alpha+0.25),0.55));
-  ctx.fillStyle=lg; ctx.beginPath(); ctx.moveTo(g.x0,g.bottom); for(const p of pts) ctx.lineTo(p[0],p[1]); ctx.lineTo(g.x1,g.bottom); ctx.closePath(); ctx.fill();
-  if(sim.s.liquid==='lava'){ const gl=ctx.createLinearGradient(0,g.surf-30,0,g.surf+40); gl.addColorStop(0,'rgba(255,120,30,0)'); gl.addColorStop(0.45,'rgba(255,150,40,0.35)'); gl.addColorStop(1,'rgba(255,60,0,0)'); ctx.fillStyle=gl; ctx.fillRect(g.x0,g.surf-30,g.x1-g.x0,70); }
-  ctx.strokeStyle=sim.s.liquid==='lava'?'rgba(255,200,90,0.9)':'rgba(190,230,250,0.75)'; ctx.lineWidth=1.4; ctx.beginPath(); pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])); ctx.stroke();
-  // container
-  if(c.open){
-    if(c===CONTAINERS.pond){ ctx.fillStyle='#1d2a22'; ctx.beginPath(); ctx.moveTo(0,g.surf-8); ctx.lineTo(g.x0+8,g.surf-4); ctx.quadraticCurveTo(g.x0+30,g.bottom,W*0.3,g.bottom); ctx.lineTo(W*0.7,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-4); ctx.lineTo(W,g.surf-8); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
-      ctx.fillStyle='rgba(120,100,70,0.25)'; for(let i=0;i<40;i++){ const x=W*0.3+((i*97)%100)/100*W*0.4; ctx.fillRect(x,g.bottom-2-(i%3),3,2); } }
-    else { ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.fillRect(0,g.bottom-6,W,6); }
-  } else {
-    const x0=g.x0,x1=g.x1,top=g.rim,bot=g.bottom;
-    if(c===CONTAINERS.glass){ ctx.strokeStyle='rgba(200,225,240,0.75)'; ctx.lineWidth=2.5; ctx.beginPath(); ctx.moveTo(x0-3,top); ctx.lineTo(x0,bot); ctx.lineTo(x1,bot); ctx.lineTo(x1+3,top); ctx.stroke();
-      ctx.fillStyle='rgba(200,225,240,0.25)'; ctx.fillRect(x0,bot,x1-x0,7); ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.fillRect(x0+6,top+6,5,bot-top-12); }
-    else if(c===CONTAINERS.pot){ ctx.strokeStyle='#8d9aa4'; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(x0,top); ctx.lineTo(x0,bot); ctx.lineTo(x1,bot); ctx.lineTo(x1,top); ctx.stroke();
-      ctx.lineWidth=4; ctx.beginPath(); ctx.moveTo(x0-2,top+14); ctx.lineTo(x0-26,top+14); ctx.moveTo(x1+2,top+14); ctx.lineTo(x1+26,top+14); ctx.stroke();
-      if(S.boil.on){ for(let i=0;i<9;i++){ const x=x0+(i+0.5)*(x1-x0)/9; const fl=6+S.boil.heat*14*(0.7+0.3*Math.sin(t*13+i*2)); ctx.fillStyle=`rgba(255,${120+Math.round(60*Math.sin(t*7+i))},40,${0.3+0.6*S.boil.heat})`; ctx.beginPath(); ctx.moveTo(x-6,bot+18); ctx.quadraticCurveTo(x,bot+18-fl*2,x+6,bot+18); ctx.fill(); } } }
-    else { ctx.strokeStyle='#d9dde0'; ctx.lineWidth=6; ctx.beginPath(); ctx.moveTo(x0,top); ctx.lineTo(x0,bot-30); ctx.quadraticCurveTo(x0,bot,x0+40,bot); ctx.lineTo(x1-40,bot); ctx.quadraticCurveTo(x1,bot,x1,bot-30); ctx.lineTo(x1,top); ctx.stroke(); }
+/* ---- surface wave field: a 1-D spring network across the container, disturbed by every event ---- */
+function waveEnsure(g){
+  const n=Math.max(24,Math.round((g.x1-g.x0)/3));
+  if(n!==FX.n||FX.cont!==S.container){ FX.n=n; FX.cont=S.container; FX.h=new Float32Array(n+1); FX.v=new Float32Array(n+1);
+    FX.xs=new Float32Array(n+1); FX.ys=new Float32Array(n+1); FX.yf=new Float32Array(n+1); FX.yb=new Float32Array(n+1); FX.lastRip=sim.time; FX.foam.length=0; }
+}
+function wavePoke(x01,amp,width=3){ const n=FX.n, c=clamp(x01,0,1)*n, v=FX.v;
+  for(let i=Math.max(0,Math.floor(c-width*2.5));i<=Math.min(n,Math.ceil(c+width*2.5));i++){ const d=(i-c)/width; v[i]+=amp*Math.exp(-d*d); } }
+function waveStep(look,sub){
+  const h=FX.h,v=FX.v,n=FX.n,c2=look.c2,dm=1-look.damp;
+  for(let s=0;s<sub;s++){
+    for(let i=0;i<=n;i++){ const l=h[i>0?i-1:1], r=h[i<n?i+1:n-1]; v[i]=(v[i]+c2*(l+r-2*h[i])-0.003*h[i])*dm; }
+    for(let i=0;i<=n;i++){ h[i]=clamp(h[i]+v[i],-16,16); }
   }
-  if(g.open&&S.boil.on){ ctx.fillStyle=`rgba(255,140,50,${0.15+0.5*S.boil.heat})`; ctx.fillRect(g.x0,g.bottom-3,g.x1-g.x0,3); }
-  // vent nozzle
-  if(S.vent.on){ const vx=g.toX(S.vent.x); ctx.fillStyle='#55616b'; ctx.fillRect(vx-6,g.bottom-6,12,6); }
-  // bubbles
-  const now=t;
-  ctx.lineWidth=1;
+}
+function waveAt(x01){ const f=clamp(x01,0,1)*FX.n, i=Math.min(FX.n-1,Math.floor(f)), t=f-i; return FX.h[i]*(1-t)+FX.h[i+1]*t; }
+
+/* ---- pre-rendered sprites (bubbles, glow, puffs, grain) ---- */
+function bubbleSprite(key,rim,dark){
+  if(FX.sprites[key]) return FX.sprites[key];
+  const N=64, c=document.createElement('canvas'); c.width=c.height=N; const x=c.getContext('2d'), R=30, cx=32, cy=32, rs=`${rim[0]|0},${rim[1]|0},${rim[2]|0}`;
+  const g=x.createRadialGradient(cx,cy,0,cx,cy,R);
+  if(dark){ g.addColorStop(0,'rgba(26,8,2,0.92)'); g.addColorStop(0.72,'rgba(48,14,4,0.9)'); g.addColorStop(0.92,`rgba(${rs},0.95)`); g.addColorStop(1,`rgba(${rs},0)`); }
+  else { g.addColorStop(0,'rgba(255,255,255,0.04)'); g.addColorStop(0.58,'rgba(255,255,255,0.06)'); g.addColorStop(0.84,`rgba(${rs},0.32)`); g.addColorStop(0.95,`rgba(${rs},0.9)`); g.addColorStop(1,`rgba(${rs},0)`); }
+  x.fillStyle=g; x.beginPath(); x.arc(cx,cy,R,0,6.283); x.fill();
+  if(!dark){ x.strokeStyle='rgba(0,12,24,0.22)'; x.lineWidth=2.5; x.beginPath(); x.arc(cx,cy,R*0.8,0,6.283); x.stroke(); }
+  const hx=cx-R*0.38, hy=cy-R*0.42, hl=x.createRadialGradient(hx,hy,0,hx,hy,R*0.34);
+  hl.addColorStop(0,dark?'rgba(255,200,120,0.8)':'rgba(255,255,255,0.97)'); hl.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=hl; x.beginPath(); x.arc(hx,hy,R*0.34,0,6.283); x.fill();
+  x.strokeStyle=dark?'rgba(255,150,60,0.5)':'rgba(255,255,255,0.38)'; x.lineWidth=2.2; x.beginPath(); x.arc(cx,cy,R*0.72,0.12*Math.PI,0.48*Math.PI); x.stroke();
+  return FX.sprites[key]=c;
+}
+function softSprite(key,col,inner=0.0){
+  if(FX.sprites[key]) return FX.sprites[key];
+  const N=64, c=document.createElement('canvas'); c.width=c.height=N; const x=c.getContext('2d');
+  const g=x.createRadialGradient(32,32,0,32,32,31); g.addColorStop(0,rgba(col,1)); g.addColorStop(inner,rgba(col,0.6)); g.addColorStop(1,rgba(col,0));
+  x.fillStyle=g; x.fillRect(0,0,N,N); return FX.sprites[key]=c;
+}
+function grainPattern(ctx){
+  if(FX.grain) return FX.grain;
+  const c=document.createElement('canvas'); c.width=c.height=160; const x=c.getContext('2d'), d=x.createImageData(160,160);
+  let s=12345; for(let i=0;i<d.data.length;i+=4){ s=(s*1103515245+12345)&0x7fffffff; const v=s>>23; d.data[i]=d.data[i+1]=d.data[i+2]=v>128?255:0; d.data[i+3]=(s>>15)&63; }
+  x.putImageData(d,0,0); return FX.grain=ctx.createPattern(c,'repeat');
+}
+
+/* ---- suspended specks: dust, plankton, oil droplets, micro-bubbles, sediment, embers ---- */
+function specksUpdate(look,dt,g){
+  const key=S.liquid+':'+look.nSpecks;
+  if(FX.speckKey!==key){ FX.speckKey=key; FX.foam.length=0; FX.steam.length=0; FX.h&&FX.h.fill(0); FX.v&&FX.v.fill(0); FX.specks=[]; for(let i=0;i<look.nSpecks;i++) FX.specks.push({x:Math.random(),y:Math.random(),s:0.6+Math.random()*1.4,ph:Math.random()*6.28,vx:0,vy:0}); }
+  const F=sim.faucet, Hd=sim.hand, kind=look.specks;
+  const hp=FX.handPrev; let hvx=0,hvy=0;
+  if(Hd.down&&Hd.sub&&hp){ hvx=(Hd.x-hp.x)/Math.max(dt,1e-3); hvy=(Hd.yf-hp.yf)/Math.max(dt,1e-3); }
+  for(const p of FX.specks){
+    // ambient motion by kind
+    p.ph+=dt*(0.4+p.s*0.3);
+    let ax=Math.sin(p.ph*0.7+p.y*6)*0.004, ay=Math.cos(p.ph*0.5+p.x*5)*0.003;
+    if(kind==='sediment') ay+=0.012*(1-p.y);                 // settles
+    if(kind==='micro') ay-=0.006;                             // tiny air bubbles creep up through honey
+    if(kind==='ember') ay-=0.01;
+    // faucet plunge pushes specks down and out; hand drags them along
+    if(F.active&&F.stream){ const dx=p.x-F.x; if(Math.abs(dx)<0.12&&p.y<0.5){ ay+=0.25*S.faucet.flow*(1-Math.abs(dx)/0.12); ax+=Math.sign(dx)*0.08*S.faucet.flow; } }
+    if(Hd.down&&Hd.sub){ const dx=p.x-Hd.x, dy=p.y-Hd.yf, d=Math.hypot(dx,dy*0.6); if(d<0.12){ const k=(1-d/0.12); ax+=hvx*k*0.9; ay+=hvy*k*0.9; if(kind==='sediment') ay-=0.08*k*Math.min(3,Hd.speed); } }
+    if(S.boil.on&&S.boil.heat>0.4&&kind!=='sediment') ay-=0.03*(S.boil.heat-0.4)*Math.sin(p.x*20+p.ph);
+    p.vx=(p.vx+ax*dt*8)*Math.exp(-dt*1.8); p.vy=(p.vy+ay*dt*8)*Math.exp(-dt*1.8);
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    if(p.x<0) p.x+=1; if(p.x>1) p.x-=1;
+    if(p.y<0.01){ if(kind==='micro'||kind==='ember'){ p.y=0.98; p.x=Math.random(); } else { p.y=0.01; p.vy=Math.abs(p.vy); } }
+    if(p.y>0.995){ p.y=0.995; p.vy=-Math.abs(p.vy)*0.3; }
+  }
+}
+function specksDraw(ctx,look,g,t){
+  const kind=look.specks, dep=g.bottom-g.surf;
+  for(const p of FX.specks){
+    const x=g.x0+p.x*(g.x1-g.x0), y=g.surf+p.y*dep;
+    if(kind==='dust'||kind==='plankton'){ const tw=Math.pow(Math.max(0,Math.sin(t*1.3+p.ph*3)),10); const a=0.10+0.12*(1-p.y)+0.55*tw*(1-p.y);
+      ctx.fillStyle=kind==='dust'?`rgba(220,240,255,${a})`:`rgba(190,255,220,${a*0.9})`; const s=p.s*(kind==='plankton'?1.3:0.9); ctx.fillRect(x-s/2,y-s/2,s,s); }
+    else if(kind==='droplet'){ ctx.fillStyle=`rgba(255,226,140,${0.25+0.15*Math.sin(p.ph)})`; ctx.beginPath(); ctx.arc(x,y,p.s*1.2,0,6.283); ctx.fill(); }
+    else if(kind==='micro'){ ctx.strokeStyle='rgba(255,246,220,0.55)'; ctx.lineWidth=0.8; ctx.beginPath(); ctx.arc(x,y,p.s*0.9,0,6.283); ctx.stroke(); }
+    else if(kind==='sediment'){ ctx.fillStyle=`rgba(${150+p.s*30|0},${120+p.s*20|0},${80+p.s*10|0},${0.18+0.25*p.y})`; ctx.fillRect(x,y,p.s*1.6,p.s*1.2); }
+    else if(kind==='ember'){ const f=0.5+0.5*Math.sin(t*9+p.ph*7); ctx.drawImage(softSprite('ember',[255,210,110],0.25),x-4*p.s,y-4*p.s,8*p.s,8*p.s); ctx.fillStyle=`rgba(255,240,180,${0.5+0.5*f})`; ctx.fillRect(x-0.7,y-0.7,1.4,1.4); }
+  }
+}
+
+/* ---- the liquid ---- */
+function drawLiquid(ctx,g,t,dtF){
+  const look=LOOK[S.liquid]||LOOK.water, c=g.c, n=FX.n, xs=FX.xs, ys=FX.ys, yf=FX.yf, yb=FX.yb;
+  // --- feed the wave field ---
+  for(const r of sim.ripples){ if(r.t>FX.lastRip){ wavePoke(r.x,2.6*r.amp*(look.c2<0.15?1.4:1),2+3*r.amp);
+      const nf=Math.round(2+r.amp*7); for(let k=0;k<nf&&FX.foam.length<260;k++) FX.foam.push({x:r.x+(Math.random()-0.5)*0.03*r.amp,r:0.8+Math.random()*2.2*r.amp,life:0,max:(look.c2<0.15?3:1)+Math.random()*1.6,vx:(Math.random()-0.5)*0.05}); } }
+  if(sim.ripples.length) FX.lastRip=Math.max(FX.lastRip,sim.ripples[sim.ripples.length-1].t);
+  const dr=sim.counters.rain-FX.lastRain; FX.lastRain=sim.counters.rain;
+  for(let k=0;k<Math.min(dr,60);k++) wavePoke(Math.random(),0.35+Math.random()*0.5,1.2);
+  const F=sim.faucet, Hd=sim.hand;
+  FX.acc=Math.min(0.1,(FX.acc||0)+dtF);
+  while(FX.acc>=1/120){ FX.acc-=1/120;   // fixed 120 Hz step so the surface behaves the same at any refresh rate
+  if(F.active&&F.stream){ const Q=S.faucet.flow; wavePoke(F.x+(Math.random()-0.5)*0.01,0.45*Math.sqrt(Q),2.2); wavePoke(F.x+(Math.random()-0.5)*0.05,-0.125*Q,2);
+    for(let k=0;k<(Math.random()<Q*2?1:0)&&FX.foam.length<260;k++) FX.foam.push({x:F.x+(Math.random()-0.5)*0.03,r:0.8+Math.random()*2.4,life:0,max:0.7+Math.random()*1.6,vx:(Math.random()-0.5)*0.12}); }
+  if(Hd.down){ const near=Hd.sub? Hd.yf*(g.bottom-g.surf)<46 : Hd.hAbove*g.airPxPerM<24; if(near) wavePoke(Hd.x,clamp(Hd.speed,0,4)*0.28*(Hd.sub?1:-0.6),3.5); }
+  // tactile: the surface leans toward a cursor hovering close to it, like a fingertip on a meniscus
+  if(pointer.in&&!micDrag&&!(F.active&&F.stream)){ const dy=pointer.y-g.surf; if(Math.abs(dy)<34){ const p=g.toSim(pointer.x,pointer.y).x, ci=p*n, pull=clamp(dy*0.45,-7,9)*(1-Math.abs(dy)/34);
+      for(let i=Math.max(0,Math.floor(ci-7));i<=Math.min(n,Math.ceil(ci+7));i++){ const d=(i-ci)/3.2, w=Math.exp(-d*d); FX.v[i]+=(pull-FX.h[i])*0.025*w; } } }
+  waveStep(look,1);
+  }
+  FX.handPrev=Hd.down?{x:Hd.x,yf:Hd.yf}:null;
+  // --- geometry of the surface: wave + meniscus + perspective ellipse for vessels ---
+  const dx=(g.x1-g.x0)/n, ry=g.open?0:Math.min(10,(g.x1-g.x0)*0.055), men=g.open?0:look.menis;
+  for(let i=0;i<=n;i++){ const x=g.x0+i*dx; xs[i]=x; const dw=Math.min(x-g.x0,g.x1-x);
+    const m=men*Math.exp(-dw/5); const y=Math.min(g.bottom-1,g.surf+FX.h[i]-m); ys[i]=y;
+    const u=(i/n)*2-1, e=ry*Math.sqrt(Math.max(0,1-u*u)); yf[i]=y; yb[i]=Math.min(y,g.surf-2*e+FX.h[i]*0.6); }
+  // --- body ---
+  const top=look.top, deep=look.deep;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(g.x0,g.bottom); for(let i=0;i<=n;i++) ctx.lineTo(xs[i],yf[i]); ctx.lineTo(g.x1,g.bottom); ctx.closePath();
+  const bg=ctx.createLinearGradient(0,g.surf,0,g.bottom);
+  for(const u of [0,0.08,0.25,0.5,1]){ const k=1-Math.exp(-3.2*u); bg.addColorStop(u,rgba(mixC(top,deep,k),look.aTop+(look.aDeep-look.aTop)*k)); }
+  ctx.fillStyle=bg; ctx.fill(); ctx.clip();
+  const L=g.x1-g.x0, D=g.bottom-g.surf;
+  if(look.glow){ // lava: slow convection cells glowing from within
+    ctx.globalCompositeOperation='lighter';
+    for(let k=0;k<6;k++){ const cx=g.x0+L*(0.5+0.42*Math.sin(t*0.11*(k+1)+k*1.7)), cy=g.surf+D*(0.45+0.4*Math.sin(t*0.07*(k+2)+k)), R=Math.max(40,Math.min(L,D)*0.45);
+      ctx.drawImage(softSprite('lavacell',[255,200,90]),cx-R,cy-R,2*R,2*R); }
+    const sh=ctx.createLinearGradient(0,g.surf,0,g.surf+40); sh.addColorStop(0,'rgba(255,236,160,0.55)'); sh.addColorStop(1,'rgba(255,140,40,0)'); ctx.fillStyle=sh; ctx.fillRect(g.x0,g.surf-12,L,52);
+    ctx.globalCompositeOperation='source-over';
+  }
+  if(look.shafts>0){ // god rays from the surface, slowly swaying
+    ctx.globalCompositeOperation='lighter';
+    const nb=g.open?6:3;
+    for(let k=0;k<nb;k++){ const sx=g.x0+L*((k+0.5)/nb+0.05*Math.sin(t*0.23+k*2.1)), w=L*(0.05+0.04*Math.sin(t*0.31+k)), len=D*(0.65+0.25*Math.sin(t*0.17+k*1.3)), sk=0.22*D;
+      const gr=ctx.createLinearGradient(0,g.surf,0,g.surf+len); gr.addColorStop(0,rgba(mixC(top,[255,255,255],0.55),0.13*look.shafts)); gr.addColorStop(1,rgba(top,0));
+      ctx.fillStyle=gr; ctx.beginPath(); ctx.moveTo(sx-w*0.5,g.surf-12); ctx.lineTo(sx+w*0.5,g.surf-12); ctx.lineTo(sx+w*1.6+sk,g.surf+len); ctx.lineTo(sx-w*0.6+sk,g.surf+len); ctx.closePath(); ctx.fill(); }
+    ctx.globalCompositeOperation='source-over';
+  }
+  if(look.caust>0){ // caustics: light focused by surface curvature, under the surface and on the floor
+    ctx.globalCompositeOperation='lighter';
+    const cc=mixC(top,[255,255,255],0.6), floorY=g.bottom-2, refr=Math.min(D,220)*0.9;
+    const cspr=softSprite('caust:'+S.liquid,cc,0.15);
+    for(let i=1;i<n;i++){
+      const curv=FX.h[i-1]+FX.h[i+1]-2*FX.h[i], slope=FX.h[i+1]-FX.h[i-1];
+      const amb=Math.pow(Math.max(0,Math.sin(xs[i]*0.043+t*1.1)*Math.sin(xs[i]*0.017-t*0.7+1.3)),2);
+      const I=clamp(amb*0.5+Math.max(0,-curv)*0.9,0,1.4)*look.caust;
+      if(I<0.04) continue;
+      const lx=xs[i]+slope*refr*0.18;
+      if(i%2===0){ ctx.globalAlpha=Math.min(1,0.22*I); ctx.drawImage(cspr,xs[i]-dx*2.2,yf[i]-2,dx*4.4,10+10*I); }    // shimmer just under the surface
+      ctx.globalAlpha=Math.min(1,0.3*I*(g.open?0.8:1)); ctx.drawImage(cspr,lx-dx*1.8,floorY-7-5*I,dx*3.6,8+6*I);         // focused light on the floor
+    }
+    ctx.globalAlpha=1;
+    // a second, slower caustic web drifting over the floor
+    ctx.strokeStyle=rgba(cc,0.04*look.caust); ctx.lineWidth=1.2;
+    for(let k=0;k<4;k++){ ctx.beginPath(); for(let x=g.x0;x<=g.x1;x+=10){ const y=floorY-8-k*6+5*Math.sin(x*0.03+t*(0.6+k*0.13)+k)+3*Math.sin(x*0.071-t*0.9+k*2); x===g.x0?ctx.moveTo(x,y):ctx.lineTo(x,y); } ctx.stroke(); }
+    ctx.globalCompositeOperation='source-over';
+  }
+  if(look.grain>0){ ctx.globalAlpha=look.grain; ctx.fillStyle=grainPattern(ctx); ctx.save(); ctx.translate((t*3)%160,(t*1.5)%160); ctx.fillRect(g.x0-160,g.surf-160,L+320,D+320); ctx.restore(); ctx.globalAlpha=1; }
+  specksUpdate(look,dtF,g); specksDraw(ctx,look,g,t);
+  ctx.restore();
+  // --- surface: perspective plane, underside mirror, highlight, glints ---
+  if(ry>0){
+    ctx.beginPath(); for(let i=0;i<=n;i++) i?ctx.lineTo(xs[i],yb[i]):ctx.moveTo(xs[i],yb[i]); for(let i=n;i>=0;i--) ctx.lineTo(xs[i],yf[i]); ctx.closePath();
+    const pg=ctx.createLinearGradient(0,g.surf-2*ry,0,g.surf); pg.addColorStop(0,rgba(mixC(top,[255,255,255],0.15),Math.min(1,look.aTop+0.25)));
+    pg.addColorStop(1,rgba(mixC(top,[255,255,255],look.glow?0.4:0.45),Math.min(1,look.aTop+0.1))); ctx.fillStyle=pg; ctx.fill();
+    ctx.strokeStyle=rgba(mixC(top,[255,255,255],0.5),0.45); ctx.lineWidth=1; ctx.beginPath(); for(let i=0;i<=n;i++) i?ctx.lineTo(xs[i],yb[i]):ctx.moveTo(xs[i],yb[i]); ctx.stroke();
+  }
+  if(look.mirror>0){ // underside of the surface reflects the light below it (total internal reflection)
+    ctx.strokeStyle=`rgba(225,242,255,${0.10*look.mirror})`; ctx.lineWidth=5; ctx.beginPath(); for(let i=0;i<=n;i++) i?ctx.lineTo(xs[i],yf[i]+3):ctx.moveTo(xs[i],yf[i]+3); ctx.stroke();
+    ctx.strokeStyle=`rgba(235,248,255,${0.32*look.mirror})`; ctx.lineWidth=1; ctx.beginPath(); for(let i=0;i<=n;i++) i?ctx.lineTo(xs[i],yf[i]+1.6):ctx.moveTo(xs[i],yf[i]+1.6); ctx.stroke();
+  }
+  ctx.strokeStyle=look.line; ctx.lineWidth=1.6; ctx.beginPath(); for(let i=0;i<=n;i++) i?ctx.lineTo(xs[i],yf[i]):ctx.moveTo(xs[i],yf[i]); ctx.stroke();
+  // specular glints where wave faces tilt toward the light (upper left)
+  ctx.lineCap='round';
+  for(let i=1;i<n;i++){ const s=yf[i+1]-yf[i-1]; if(s<-0.7){ ctx.strokeStyle=look.glow?`rgba(255,240,190,${Math.min(0.95,-s*0.3)})`:`rgba(255,255,255,${Math.min(0.95,-s*0.28)})`; ctx.lineWidth=1.8; ctx.beginPath(); ctx.moveTo(xs[i-1],yf[i-1]); ctx.lineTo(xs[i+1],yf[i+1]); ctx.stroke(); } }
+  ctx.lineCap='butt';
+  drawBubbles(ctx,g,t,look,false);
+  // --- lava crust plates riding the surface ---
+  if(look.glow){
+    if(!FX.crust) FX.crust=Array.from({length:9},(_,k)=>({x0:(k+0.5)/9,x:(k+0.5)/9,w:0.06+Math.random()*0.05,ph:Math.random()*6}));
+    for(const p of FX.crust){ p.x=p.x0+0.025*Math.sin(t*0.2+p.ph); const x0=clamp(p.x-p.w/2,0,1), x1=clamp(p.x+p.w/2,0,1);
+      ctx.fillStyle='rgba(42,20,12,0.92)'; ctx.beginPath(); const i0=Math.round(x0*n), i1=Math.round(x1*n);
+      for(let i=i0;i<=i1;i++) i===i0?ctx.moveTo(xs[i],yf[i]-1.5):ctx.lineTo(xs[i],yf[i]-1.5-Math.sin(i*1.7+p.ph)*0.8);
+      for(let i=i1;i>=i0;i--) ctx.lineTo(xs[i],yf[i]+4+Math.sin(i*2.3+p.ph)*1.2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle=`rgba(255,${150+Math.round(60*Math.sin(t*3+p.ph))},60,0.85)`; ctx.lineWidth=1; ctx.stroke(); }
+  }
+  // --- foam: little bubbles sitting on the surface, drifting and popping ---
+  for(let k=FX.foam.length-1;k>=0;k--){ const f=FX.foam[k]; f.life+=dtF; f.x+=f.vx*dtF; f.vx*=Math.exp(-dtF*1.5); if(f.life>f.max||f.x<0||f.x>1){ FX.foam.splice(k,1); continue; }
+    const a=Math.min(1,f.life*8)*(1-f.life/f.max), x=g.x0+f.x*L, y=g.surf+waveAt(f.x)-f.r*0.6;
+    ctx.fillStyle=rgba(look.foam,0.35*a); ctx.strokeStyle=look.glow?`rgba(255,140,60,${0.6*a})`:`rgba(255,255,255,${0.75*a})`; ctx.lineWidth=0.8;
+    ctx.beginPath(); ctx.arc(x,y,f.r,0,6.283); ctx.fill(); ctx.stroke(); }
+  drawBubbles(ctx,g,t,look,true); // domes above the surface
+  // --- steam over a hot pot, heat shimmer over lava ---
+  const hot=(S.boil.on&&S.boil.heat>0.45&&!look.glow&&c===CONTAINERS.pot)?(S.boil.heat-0.45)/0.55:(look.glow?0.6:0);
+  if(hot>0&&Math.random()<hot*dtF*14) FX.steam.push({x:g.x0+Math.random()*L,y:g.surf-4,r:6+Math.random()*10,life:0,max:1.6+Math.random()*1.6,vx:(Math.random()-0.5)*10});
+  const sc=look.glow?[255,170,90]:[230,240,248];
+  for(let k=FX.steam.length-1;k>=0;k--){ const p=FX.steam[k]; p.life+=dtF; if(p.life>p.max){ FX.steam.splice(k,1); continue; }
+    p.y-=dtF*(26+p.life*10); p.x+=p.vx*dtF+Math.sin(p.life*3+k)*0.3; const a=Math.sin(Math.PI*p.life/p.max)*(look.glow?0.08:0.12), R=p.r*(1+p.life*0.9);
+    ctx.globalAlpha=a; ctx.drawImage(softSprite(look.glow?'heat':'steam',sc),p.x-R,p.y-R,2*R,2*R); ctx.globalAlpha=1; }
+  if(FX.steam.length>120) FX.steam.splice(0,FX.steam.length-120);
+}
+
+function drawBubbles(ctx,g,t,look,domes){
+  const now=t, dark=!!look.glow, rim=dark?[255,150,60]:mixC([235,248,255],look.top,0.25), key=(dark?'d':'l')+(rim[0]|0)+','+(rim[1]|0)+','+(rim[2]|0);
+  const spr=bubbleSprite(key,rim,dark), glow=dark?softSprite('flashL',[255,154,60],0.2):(look.top[2]<120?softSprite('flashW',[255,250,225],0.2):softSprite('flash',[110,215,255],0.2));
   for(let i=0;i<sim.np;i++){
-    const k=sim.pk[i], r=sim.pr[i], rp=g.rpx(r);
-    let x=g.toX(sim.px[i]), y=g.toY(sim.py[i]);
-    if(k===1) x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
-    const age=now-sim.pt0[i]; const fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
-    if(k===2){ const cr=rp*(1+0.8*sim.pdome[i]); ctx.fillStyle=liquidRGBA(0.9,-0.2); ctx.strokeStyle='rgba(220,235,245,0.7)'; ctx.beginPath(); ctx.arc(x,g.surf,cr,Math.PI,0); ctx.fill(); ctx.stroke(); continue; }
-    if(k===3){ ctx.fillStyle=`rgba(255,240,200,${Math.max(0,1-sim.pl[i]/0.08)})`; ctx.fillRect(x-1,y-1,2,2); continue; }
-    if(fl>0.03){ ctx.fillStyle=`rgba(120,220,255,${Math.min(0.85,fl)})`; ctx.beginPath(); ctx.arc(x,y,rp+2+4*fl,0,6.283); ctx.fill(); }
-    if(rp<1.6){ ctx.fillStyle='rgba(225,242,252,0.75)'; ctx.fillRect(x-rp,y-rp,rp*2,rp*2); }
-    else { ctx.strokeStyle='rgba(225,242,252,0.8)'; ctx.fillStyle='rgba(225,242,252,0.10)'; ctx.beginPath(); ctx.arc(x,y,rp,0,6.283); ctx.fill(); ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,0.7)'; ctx.fillRect(x-rp*0.45,y-rp*0.55,Math.max(1,rp*0.25),Math.max(1,rp*0.25)); }
+    const k=sim.pk[i]; if(domes!==(k===2)) continue;
+    const r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i]); const y=g.toY(sim.py[i]);
+    if(k===2){ // dome / cap swelling at the surface before it bursts
+      const cr=rp*(1+0.8*sim.pdome[i]), ys=g.surf+waveAt(sim.px[i])-1;
+      ctx.save(); ctx.beginPath(); ctx.rect(x-cr-2,ys-cr*1.2-4,cr*2+4,cr*1.2+5); ctx.clip();
+      const dg=ctx.createRadialGradient(x-cr*0.35,ys-cr*0.6,cr*0.05,x,ys,cr);
+      if(dark){ dg.addColorStop(0,'rgba(90,40,20,1)'); dg.addColorStop(0.8,'rgba(40,18,10,1)'); dg.addColorStop(1,'rgba(255,140,50,0.9)'); }
+      else { dg.addColorStop(0,rgba(mixC(look.top,[255,255,255],0.75),0.95)); dg.addColorStop(0.35,rgba(mixC(look.top,[255,255,255],0.2),0.85)); dg.addColorStop(1,rgba(mixC(look.top,look.deep,0.4),0.95)); }
+      ctx.fillStyle=dg; ctx.beginPath(); ctx.ellipse(x,ys,cr,cr*(0.75+0.35*sim.pdome[i]),0,Math.PI,0); ctx.fill();
+      ctx.strokeStyle=dark?'rgba(255,170,70,0.9)':'rgba(240,250,255,0.75)'; ctx.lineWidth=1.2; ctx.stroke();
+      if(dark){ ctx.strokeStyle='rgba(255,190,80,0.8)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x-cr*0.5,ys-cr*0.2); ctx.lineTo(x-cr*0.1,ys-cr*0.55); ctx.lineTo(x+cr*0.3,ys-cr*0.35); ctx.stroke(); }
+      ctx.restore();
+      const fa=now-sim.pt0[i], ff=fa<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*fa); if(ff>0.03){ const R=(cr+6)*1.5; ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=Math.min(0.9,ff); ctx.drawImage(glow,x-R,ys-R*0.8,2*R,2*R); ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over'; }
+      continue;
+    }
+    if(k===3){ const a=Math.max(0,1-sim.pl[i]/0.08); ctx.globalAlpha=a; ctx.drawImage(glow,x-4,y-4,8,8); ctx.globalAlpha=1; continue; }
+    const age=now-sim.pt0[i], fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
+    const rmm=r*1e3, ob=smoothstep(1.5,6,rmm), wob=Math.sin(sim.pw[i]*1.7);
+    x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
+    if(fl>0.03){ const R=(rp+3+6*fl)*1.6; ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=Math.min(0.9,fl); ctx.drawImage(glow,x-R,y-R,2*R,2*R); ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over'; }
+    if(rp<1.6){ ctx.fillStyle=dark?'rgba(255,170,80,0.8)':'rgba(232,246,255,0.8)'; ctx.fillRect(x-rp,y-rp,rp*2,rp*2); continue; }
+    const w=rp*2*(1+0.2*ob+0.05*ob*wob), h=rp*2*(1-0.16*ob-0.05*ob*wob); // large bubbles flatten and wobble as they rise
+    ctx.drawImage(spr,x-w/2,y-h/2,w,h);
+  }
+}
+
+/* ---- scene: backdrop, container back and front ---- */
+function drawTank(){
+  const {W,H}=fitCanvas(tank,tctx); const g=G=computeGeom(W,H), ctx=tctx, t=sim.time, c=g.c, look=LOOK[S.liquid]||LOOK.water;
+  const dtF=clamp(t-FX.lastT,0,0.05); FX.lastT=t;
+  waveEnsure(g);
+  // backdrop
+  const bg=ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#10202b'); bg.addColorStop(0.6,'#0b161f'); bg.addColorStop(1,'#070e14'); ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  const vg=ctx.createRadialGradient(W*0.5,H*0.35,0,W*0.5,H*0.35,Math.max(W,H)*0.75); vg.addColorStop(0,'rgba(43,159,208,0.06)'); vg.addColorStop(1,'rgba(0,0,0,0.35)'); ctx.fillStyle=vg; ctx.fillRect(0,0,W,H);
+  if(S.space==='cave'){ ctx.fillStyle='rgba(24,21,18,0.8)'; ctx.beginPath(); ctx.moveTo(0,0); for(let x=0;x<=W;x+=W/18) ctx.lineTo(x,26+16*Math.sin(x*0.05)+11*Math.sin(x*0.13)); ctx.lineTo(W,0); ctx.fill();
+    ctx.fillStyle='rgba(24,21,18,0.8)'; for(let k=0;k<7;k++){ const x=W*(0.08+k*0.14), l=18+((k*37)%30); ctx.beginPath(); ctx.moveTo(x-6,24); ctx.lineTo(x,24+l); ctx.lineTo(x+6,24); ctx.fill(); } }
+  if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.26)'; ctx.lineWidth=1; ctx.beginPath(); const nr=Math.min(160,S.rain.rate/5);
+    for(let i=0;i<nr;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1.5,y+11); } ctx.stroke(); }
+  if(!c.open){
+    // tabletop with a coloured caustic pool thrown through the liquid
+    const ty=g.bottom+6, tg=ctx.createLinearGradient(0,ty,0,H); tg.addColorStop(0,'#1a2730'); tg.addColorStop(1,'#0c1419'); ctx.fillStyle=tg; ctx.fillRect(0,ty,W,H-ty);
+    ctx.fillStyle='rgba(255,255,255,0.05)'; ctx.fillRect(0,ty,W,1);
+    if(c===CONTAINERS.glass&&sim.fill>0.03){ const cx=(g.x0+g.x1)/2+18, rw=(g.x1-g.x0)*0.9; ctx.save(); ctx.translate(cx,ty+8); ctx.scale(1,0.18);
+      const pg=ctx.createRadialGradient(0,0,0,0,0,rw); pg.addColorStop(0,rgba(mixC(look.top,[255,255,255],0.3),0.35*Math.min(1,sim.fill*3)*(look.glow?1.4:1))); pg.addColorStop(1,rgba(look.top,0));
+      ctx.fillStyle=pg; ctx.beginPath(); ctx.arc(0,0,rw,0,6.283); ctx.fill(); ctx.restore(); }
+    // shadow and the inside back of the vessel
+    ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse((g.x0+g.x1)/2,ty+2,(g.x1-g.x0)*0.58,6,0,0,6.283); ctx.fill();
+    const ib=ctx.createLinearGradient(g.x0,0,g.x1,0);
+    if(c===CONTAINERS.pot){ ib.addColorStop(0,'rgba(34,42,48,0.95)'); ib.addColorStop(0.35,'rgba(70,82,90,0.9)'); ib.addColorStop(0.6,'rgba(48,58,64,0.9)'); ib.addColorStop(1,'rgba(26,32,36,0.95)'); }
+    else if(c===CONTAINERS.tub){ ib.addColorStop(0,'rgba(220,226,230,0.16)'); ib.addColorStop(0.5,'rgba(240,244,246,0.26)'); ib.addColorStop(1,'rgba(200,208,214,0.14)'); }
+    else { ib.addColorStop(0,'rgba(255,255,255,0.035)'); ib.addColorStop(0.5,'rgba(255,255,255,0.015)'); ib.addColorStop(1,'rgba(255,255,255,0.05)'); }
+    ctx.fillStyle=ib; ctx.fillRect(g.x0,g.rim,g.x1-g.x0,g.bottom-g.rim);
+    const sh=ctx.createLinearGradient(0,g.rim,0,g.rim+60); sh.addColorStop(0,'rgba(0,0,0,0.35)'); sh.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=sh; ctx.fillRect(g.x0,g.rim,g.x1-g.x0,60);
+  } else if(c===CONTAINERS.ocean){
+    const hz=ctx.createLinearGradient(0,g.surf-60,0,g.surf); hz.addColorStop(0,'rgba(43,159,208,0)'); hz.addColorStop(1,'rgba(90,180,220,0.12)'); ctx.fillStyle=hz; ctx.fillRect(0,g.surf-60,W,60);
+  }
+  if(S.vent.on){ const vx=g.toX(S.vent.x); ctx.fillStyle='#55616b'; ctx.fillRect(vx-7,g.bottom-7,14,7); ctx.fillStyle='#7d8a94'; ctx.fillRect(vx-7,g.bottom-7,14,2); }
+  drawLiquid(ctx,g,t,dtF);
+  // container front
+  if(c.open){
+    if(c===CONTAINERS.pond){
+      const bk=ctx.createLinearGradient(0,g.surf-10,0,H); bk.addColorStop(0,'#26372b'); bk.addColorStop(0.5,'#1a261e'); bk.addColorStop(1,'#111a14');
+      ctx.fillStyle=bk; ctx.beginPath(); ctx.moveTo(0,g.surf-10); ctx.lineTo(g.x0+8,g.surf-3); ctx.quadraticCurveTo(g.x0+30,g.bottom,W*0.3,g.bottom); ctx.lineTo(W*0.7,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-3); ctx.lineTo(W,g.surf-10); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle='rgba(120,150,110,0.25)'; ctx.lineWidth=1; ctx.stroke();
+      for(let i=0;i<46;i++){ const x=W*0.29+((i*97)%100)/100*W*0.42, s=2+(i%4); ctx.fillStyle=`rgba(${110+(i*13)%40},${100+(i*7)%30},${80+(i*5)%20},0.5)`; ctx.beginPath(); ctx.ellipse(x,g.bottom-1-(i%3),s,s*0.6,0,0,6.283); ctx.fill(); }
+      ctx.strokeStyle='rgba(90,130,80,0.55)'; ctx.lineWidth=1.4;
+      for(const bx of [0.02,0.035,0.97,0.985]){ for(let k=0;k<4;k++){ const x=W*bx+k*3, hgt=26+((k*17+bx*100)%20); ctx.beginPath(); ctx.moveTo(x,g.surf-6); ctx.quadraticCurveTo(x+2+Math.sin(t*1.3+k)*2,g.surf-6-hgt*0.6,x+5+Math.sin(t*1.1+k)*4,g.surf-6-hgt); ctx.stroke(); } }
+    } else { const fl=ctx.createLinearGradient(0,g.bottom-24,0,g.bottom); fl.addColorStop(0,'rgba(0,0,0,0)'); fl.addColorStop(1,'rgba(0,0,0,0.5)'); ctx.fillStyle=fl; ctx.fillRect(0,g.bottom-24,W,24); }
+    if(S.boil.on){ ctx.fillStyle=`rgba(255,140,50,${0.15+0.5*S.boil.heat})`; ctx.fillRect(g.x0,g.bottom-3,g.x1-g.x0,3); }
+  } else {
+    const x0=g.x0,x1=g.x1,top=g.rim,bot=g.bottom, rr=Math.min(10,(x1-x0)*0.055);
+    if(c===CONTAINERS.glass){
+      // thick glass: walls, base slab, rim ellipse, highlight strips, light piped along the walls under the liquid
+      const wall=(xa,xb,dir)=>{ const wg=ctx.createLinearGradient(xa,0,xb,0); wg.addColorStop(0,'rgba(210,232,245,0.10)'); wg.addColorStop(0.5,'rgba(230,245,255,0.30)'); wg.addColorStop(1,'rgba(210,232,245,0.08)');
+        ctx.fillStyle=wg; ctx.beginPath(); ctx.moveTo(xa-dir*3,top); ctx.lineTo(xb-dir*3,top); ctx.lineTo(xb,bot); ctx.lineTo(xa,bot); ctx.closePath(); ctx.fill(); };
+      wall(x0-6,x0,1); wall(x1+6,x1,-1);
+      const bs=ctx.createLinearGradient(0,bot,0,bot+9); bs.addColorStop(0,'rgba(220,240,252,0.35)'); bs.addColorStop(1,'rgba(200,225,240,0.12)'); ctx.fillStyle=bs; ctx.fillRect(x0-6,bot,x1-x0+12,9);
+      ctx.strokeStyle='rgba(225,242,252,0.8)'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.moveTo(x0-9,top); ctx.lineTo(x0-6,bot+9); ctx.lineTo(x1+6,bot+9); ctx.lineTo(x1+9,top); ctx.stroke();
+      ctx.strokeStyle='rgba(225,242,252,0.45)'; ctx.beginPath(); ctx.moveTo(x0-3,top); ctx.lineTo(x0,bot); ctx.moveTo(x1+3,top); ctx.lineTo(x1,bot); ctx.stroke();
+      ctx.fillStyle='rgba(255,255,255,0.10)'; ctx.fillRect(x0+7,top+10,4,bot-top-24); ctx.fillStyle='rgba(255,255,255,0.05)'; ctx.fillRect(x0+14,top+10,2,bot-top-30); ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.fillRect(x1-12,top+20,3,bot-top-50);
+      ctx.strokeStyle='rgba(225,242,252,0.55)'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.ellipse((x0+x1)/2,top,(x1-x0)/2+7.5,rr+1,0,0,6.283); ctx.stroke();
+      if(sim.fill>0.02){ ctx.strokeStyle=rgba(mixC(look.top,[255,255,255],0.4),0.55); ctx.lineWidth=1.5; const ys=FX.yf[0]; ctx.beginPath(); ctx.moveTo(x0+1,ys); ctx.lineTo(x0+1,bot-1); ctx.moveTo(x1-1,FX.yf[FX.n]); ctx.lineTo(x1-1,bot-1); ctx.stroke(); }
+    } else if(c===CONTAINERS.pot){
+      const metal=(xa,xb)=>{ const mg=ctx.createLinearGradient(xa,0,xb,0); mg.addColorStop(0,'#5c6870'); mg.addColorStop(0.45,'#c2ccd3'); mg.addColorStop(1,'#66737c'); ctx.fillStyle=mg; ctx.fillRect(Math.min(xa,xb),top,Math.abs(xb-xa),bot-top); };
+      metal(x0-7,x0); metal(x1,x1+7);
+      const bm=ctx.createLinearGradient(0,bot,0,bot+8); bm.addColorStop(0,'#9aa6ae'); bm.addColorStop(1,'#4b555c'); ctx.fillStyle=bm; ctx.fillRect(x0-7,bot,x1-x0+14,8);
+      ctx.strokeStyle='#aeb9c0'; ctx.lineWidth=1.4; ctx.beginPath(); ctx.ellipse((x0+x1)/2,top,(x1-x0)/2+3.5,rr,0,0,6.283); ctx.stroke();
+      ctx.lineWidth=5; ctx.strokeStyle='#4c565d'; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(x0-8,top+16); ctx.lineTo(x0-30,top+12); ctx.moveTo(x1+8,top+16); ctx.lineTo(x1+30,top+12); ctx.stroke(); ctx.lineCap='butt';
+      if(S.boil.on){ for(let i=0;i<11;i++){ const x=x0+(i+0.5)*(x1-x0)/11, fl=6+S.boil.heat*16*(0.7+0.3*Math.sin(t*13+i*2));
+        const fg=ctx.createLinearGradient(0,bot+22,0,bot+22-fl*2); fg.addColorStop(0,`rgba(80,140,255,${0.5+0.4*S.boil.heat})`); fg.addColorStop(0.45,`rgba(255,${150+Math.round(50*Math.sin(t*7+i))},60,${0.4+0.5*S.boil.heat})`); fg.addColorStop(1,'rgba(255,200,80,0)');
+        ctx.fillStyle=fg; ctx.beginPath(); ctx.moveTo(x-6,bot+22); ctx.quadraticCurveTo(x+Math.sin(t*9+i)*3,bot+22-fl*2.2,x+6,bot+22); ctx.fill(); } }
+    } else {
+      const pg=ctx.createLinearGradient(x0-10,0,x0,0); pg.addColorStop(0,'#bfc6cb'); pg.addColorStop(1,'#eef2f4');
+      ctx.strokeStyle=pg; ctx.lineWidth=8; ctx.lineJoin='round'; ctx.beginPath(); ctx.moveTo(x0-4,top); ctx.lineTo(x0-4,bot-30); ctx.quadraticCurveTo(x0-4,bot+4,x0+40,bot+4); ctx.lineTo(x1-40,bot+4); ctx.quadraticCurveTo(x1+4,bot+4,x1+4,bot-30); ctx.lineTo(x1+4,top); ctx.stroke();
+      ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.ellipse((x0+x1)/2,top,(x1-x0)/2+4,rr,0,0,6.283); ctx.stroke(); ctx.lineJoin='miter';
+    }
   }
   // drops & spray
   ctx.fillStyle='rgba(200,235,255,0.9)';
@@ -1159,18 +1419,18 @@ function drawTank(){
   if(S.tool==='hand'&&pointer.in){ ctx.strokeStyle=sim.hand.down?'rgba(255,190,120,0.9)':'rgba(255,190,120,0.45)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(pointer.x,pointer.y,12,0,6.283); ctx.stroke(); }
   // depth scale
   ctx.fillStyle='rgba(160,190,205,0.6)'; ctx.font='10px ui-monospace,monospace'; ctx.lineWidth=1; ctx.strokeStyle='rgba(160,190,205,0.35)';
-  const dep=sim.liquidDepth(); const sx=g.open?8:Math.max(8,g.x0-46);
-  for(let i=0;i<=4;i++){ const y=g.toY(i/4); ctx.beginPath(); ctx.moveTo(sx,y); ctx.lineTo(sx+6,y); ctx.stroke(); const d=dep*i/4; ctx.fillText(d<1?(d*100).toFixed(d<0.1?1:0)+' cm':d.toFixed(1)+' m',sx+9,y+3); }
+  const dep=sim.liquidDepth(); const sx=g.open?8:Math.max(8,g.x0-64); const shallow=g.bottom-g.surf<70;
+  for(let i=0;i<=4;i++){ if(shallow&&i>0&&i<4) continue; if(shallow&&i===4&&g.bottom-g.surf<14) continue; const y=g.toY(i/4); ctx.beginPath(); ctx.moveTo(sx,y); ctx.lineTo(sx+6,y); ctx.stroke(); const d=dep*i/4; ctx.fillText(d<1?(d*100).toFixed(d<0.1?1:0)+' cm':d.toFixed(1)+' m',sx+9,y+3); }
   // mic marker
   const mx=g.micX(), my=g.micY(), gains=physics.listenerGains(S.listener);
   ctx.strokeStyle=micDrag?'#fff':'#2b9fd0'; ctx.fillStyle='#15232d'; ctx.lineWidth=1.5;
   ctx.beginPath(); ctx.moveTo(mx,Math.min(48,my-9)); ctx.lineTo(mx,my-9); ctx.stroke();
   if(gains.m<0.5){ ctx.beginPath(); ctx.ellipse(mx,my,5,9,0,0,6.283); ctx.fill(); ctx.stroke(); }
   else { ctx.beginPath(); ctx.rect(mx-5,my-9,10,18); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(mx,my+9,5,0,Math.PI); ctx.stroke(); }
-  ctx.fillStyle='#8fd3f0'; ctx.font='10px ui-monospace,monospace'; ctx.textAlign='right'; ctx.fillText(gains.m<0.5?'AIR MIC':'HYDROPHONE',mx-10,my+3); ctx.textAlign='left';
+  ctx.fillStyle='#8fd3f0'; ctx.font='10px ui-monospace,monospace'; const lblR=!g.open&&mx+86<W; ctx.textAlign=lblR?'left':'right'; ctx.fillText(gains.m<0.5?'AIR MIC':'HYDROPHONE',lblR?mx+10:mx-10,my+3); ctx.textAlign='left';
   // first-run hint
   if(sim.counters.impacts+sim.spawnCount===0){ ctx.fillStyle='rgba(216,230,238,0.55)'; ctx.font='13px system-ui,sans-serif'; ctx.textAlign='center';
-    ctx.fillText('Click in the water to make a bubble · pick a tool or a preset to pour, drip, boil and bubble',W/2,g.open?g.surf-40:28); ctx.textAlign='left'; }
+    ctx.fillText('Click in the water to make a bubble · pick a tool or a preset to pour, drip, boil and bubble',W/2,g.open?g.surf-40:Math.min(g.rim-28,90)); ctx.textAlign='left'; }
 }
 
 /* ---------- spectrogram ---------- */

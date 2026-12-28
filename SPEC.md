@@ -226,3 +226,62 @@ Check types: **(T)** headless/automated, **(I)** code inspection, **(E)** by ear
 - **Known, accepted**: the worklet posts one small stats object every 100 ms, which structured clone allocates. This is outside the per-sample path, so M1.6 still holds for `process()`'s DSP.
 - **Flash visibility**: the flash decay is clamped to ≥ 25 ms so very short bubbles are still visible for a frame. Rain draws only ~15 % of its bubbles to keep the view readable.
 - **Deferred**: the separate "> 4000 bubbles/s per source" trigger (the voice budget covers it); extra low-mid damping for Pond; running the sim in a Worker.
+
+### 2.14 Liquid look and tactile surface (2026-12-28)
+- **Render only**: the tank's liquid drawing is new. Sound, sim state and determinism are unchanged.
+  - Every new visual state lives in the renderer's `FX` object and uses `Math.random` (never the sim RNG).
+  - The surface no longer comes from `sim.ripples` sums. A render-side 1-D spring/wave field (`waveEnsure/wavePoke/waveStep/waveAt`, one column per ~3 px, 2 substeps a frame, reflective walls) carries it instead.
+  - The field is disturbed by:
+    - new ripples (bursts, splashes, drops)
+    - rain-count deltas
+    - the faucet stream's impact
+    - the hand crossing or stirring near the surface
+- **Tactile hover**: a cursor within ~34 px of the surface pulls it gently toward itself, like a meniscus clinging to a fingertip. This is off while pouring or dragging the mic.
+- **`LOOK` table** (renderer section, all values visual/tuned by eye). Per liquid:
+  - top/deep colour and alpha, giving absorption with depth
+  - wave speed² and damping, so honey, mud and lava carry slow, heavy waves
+  - caustic and light-shaft strength
+  - speck type: dust, plankton, oil droplets, micro-bubbles, sediment or embers
+  - underside-mirror strength, meniscus height, grain texture, foam colour
+  - lava glow
+- **Layers inside the body (clipped)**:
+  - depth gradient
+  - lava convection glow
+  - swaying light shafts
+  - caustics from surface curvature: an under-surface shimmer plus focused light on the floor
+  - a drifting floor caustic web
+  - grain texture
+  - suspended specks that the stream and the hand push around
+  - bubble sprites
+- **Bubble sprites**: pre-rendered per liquid tint. They have a refractive rim, a highlight and a crescent.
+  - Bubbles over ~1.5 mm flatten and wobble.
+  - The sound flash is an additive glow.
+  - Domes are glossy caps that ride the wave. Lava gets dark crusted bubbles with glowing cracks.
+- **Surface**:
+  - Vessels show a perspective ellipse of the liquid plane and a meniscus at the walls.
+  - On top of the surface line:
+    - a total-internal-reflection mirror line underneath it
+    - specular glints on wave faces that tilt toward the upper-left light
+    - foam that sits on the wave and pops
+    - lava crust plates
+    - steam over a pot above 45 % heat, and heat shimmer over lava
+- **Containers**:
+  - Glass has thick walls, a base slab, highlight strips, light piped up the walls under the liquid, and a tinted caustic pool on the tabletop.
+  - The pot has a brushed-metal wall gradient. The tub is porcelain.
+  - The pond has shaded banks, pebbles and reeds that sway.
+- **Small layout fixes**:
+  - In a shallow vessel the depth scale shows only its end ticks, so labels no longer pile up.
+  - The mic label flips side when it would cover the vessel rim.
+  - The first-run hint sits clear of the HUD text.
+- **Acceptance**: M1–M5 are unchanged and still pass. The by-eye check is the before/after screenshots in `docs/`.
+- **Reviewer fixes (same day)**:
+  - Bubbles are drawn outside the body clip, so shallow bubbles and their flashes are never hidden (M1.7). The front edge of the surface plane is now the fill level, and the plane recedes upward.
+  - The wave field and its continuous pokes run at a fixed 120 Hz step, so behaviour does not depend on refresh rate.
+  - Hand velocity resets between presses.
+  - Lava crust plates oscillate about a home position instead of drifting.
+  - Domes glow while they sound. The flash is warm on lava and pale on honey and oil.
+  - Steam appears only over the pot. Transient effects reset on a liquid change. The surface is clamped above the floor.
+- **Deferred**:
+  - A pre-rendered dome sprite and batched glint strokes (perf, not yet measured).
+  - A WebGL2 body shader, as a possible later upgrade.
+- **Screenshots**: `docs/screenshot_liquid_before_*.png` (before), `docs/screenshot_liquid_*.png` (after).
