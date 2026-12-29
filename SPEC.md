@@ -347,3 +347,12 @@ User feedback: with boiling on, the bottom of the pot looked flatter than the re
   - Caustics brighten with the agitation.
 - **Screenshots**: `docs/screenshot_r3_pot_heat.png` (boil off, then low, mid and high heat), `docs/screenshot_r2_pot.png` (before).
 - **Scope:** the shimmer, nucleation and haze are pot-only, because only the pot sits on the hob. Open water keeps the plain heat strip. The 2D fallback draws its flame strip only when Heat > 0.
+- **Pot underside (follow-up, 2026-12-29):**
+  - **Base:** the front wall is now cut away only down to floor level, so the floor and base read as one solid steel disc. The front half of the floor is dry spun steel, because the liquid is cut at the centre plane. The wall's top edge is drawn at least about 2 px tall so it never breaks into dashes. The base side band has a rolled, darker bottom edge and a contact line.
+  - **Supports and flames:** the pan supports meet that bottom edge, and the base hides most of the burner, as it would from above. Flame light reaches the base band, and at high heat flame tongues lick out from under the edge (additive light).
+  - **Bubbles:** nothing new is drawn above the floor's centre line, so bubbles and flashes stay visible (M1.7).
+  - **Burner gap:** the gap between the base and the burner is max(24 px, 0.8 × the base ellipse height), so the flames stay visible under the base at every canvas size. Checked at 1280×720 and 1920×1200.
+  - **Bottom corners:** square, because the base continues below the cut section.
+  - **Floor shadow:** the shading in front of the liquid's cut face appears only when the pot holds liquid.
+  - **2D fallback:** unchanged.
+  - **Screenshots:** `docs/screenshot_r4_pot_heat.png`.

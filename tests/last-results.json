@@ -82,7 +82,7 @@
  {
   "id": "M2.5",
   "pass": true,
-  "detail": "offline render 14.41× real time at max rain + boil (32754 events)"
+  "detail": "offline render 14.62× real time at max rain + boil (32754 events)"
  },
  {
   "id": "M5.2",
@@ -102,7 +102,7 @@
  {
   "id": "M5.1",
   "pass": true,
-  "detail": "{\"span\":5.234700000000012,\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5.232,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.2s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_vessel.wav\"],\"rms\":0.017391117760726143}"
+  "detail": "{\"span\":5.236200000000012,\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5.232,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.2s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_vessel.wav\"],\"rms\":0.017970638237500218}"
  },
  {
   "id": "M5.5",

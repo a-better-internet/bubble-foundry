@@ -1652,7 +1652,7 @@ vec4 vesselCut(vec2 p){
   return vec4(col,1.); }
 
 /* ---- gas hob under the pot: burner cap, pan supports and a ring of flames in perspective (render only) ---- */
-const float GAP=24.;                     // pot base sits this far (px) above the burner on its pan supports [visual]
+#define GAP max(24.,uBox.z*uBox.w*.8)   // pot base height above the burner: grows with the base ellipse so the flames stay visible under it [visual]
 vec3 flameCol(float v,float heat){ vec3 core=vec3(.55,.80,1.45), blue=vec3(.16,.38,1.2), tip=vec3(1.15,.55,.16);
   return mix(mix(core,blue,ss(0.,.38,v)),tip,ss(.55,1.,v)*ss(.55,1.,heat)*.75); }
 vec3 flames(vec2 p,bool front,float heat){
@@ -1689,7 +1689,7 @@ vec3 stove(vec2 p,vec3 col){
   col+=flames(p,true,heat);
   // cast-iron pan supports: four fingers at the pot's base height, legs down to the hob
   for(int i=0;i<4;i++){ float th=.7854+1.5708*float(i), sn=sin(th), cs=cos(th);
-    vec2 a=vec2(cx+rb*1.18*cs,yh+rb*1.18*k*sn-GAP+2.), b=vec2(cx+Ro*1.04*cs,yh+Ro*1.04*k*sn-GAP+2.), lg=vec2(b.x,b.y+GAP-2.);
+    vec2 a=vec2(cx+rb*1.18*cs,yh+rb*1.18*k*sn-GAP+1.), b=vec2(cx+Ro*1.06*cs,yh+Ro*1.06*k*sn-GAP+1.), lg=vec2(b.x,b.y+GAP-2.);
     vec2 pa=p-a, ba=b-a; float hh=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); float d1=length(pa-ba*hh);
     vec2 pb=p-b, bl=lg-b; float h2=clamp(dot(pb,bl)/dot(bl,bl),0.,1.); float d2=length(pb-bl*h2);
     float d=min(d1,d2); if(d<2.4){ vec3 iron=vec3(.05,.05,.055)+vec3(.12,.1,.09)*ss(1.5,-1.,(p.y-(a.y+ba.y*hh)))*float(d1<d2);
@@ -1702,8 +1702,35 @@ vec4 cutFront(vec2 p){
   // handles (pot): short tubes on both sides
   if(metal){ float hy=rim+(bot-rim)*.13; float hx=xo-Ro; if(hx>-2.&&hx<30.&&abs(p.y-hy-hx*.12)<4.5){ float t=(p.y-hy-hx*.12)/4.5;
       vec3 c=vec3(.25,.28,.3)+vec3(.6)*exp(-sq((t+.35)/.25)); return vec4(c,1.); } }
+  // pot base: the front wall is cut away only down to floor level, so the floor and the base are a solid disc.
+  // The front half of the floor is dry steel (the liquid is cut at the centre plane); the base side band below it
+  // is the pot's bottom edge, which the pan supports meet. Nothing here lies above the floor line, so bubbles stay visible.
+  if(metal&&p.y>bot){ float k=uBox.w, u=(p.x-cx)/Ro;
+    if(abs(u)<1.){ float sn=sqrt(1.-u*u), yS=bot+Ro*k*sn, yB=yCut+Ro*k*sn, heat=uMisc.z;
+      if(p.y>=yS-.5&&p.y<yB+.6){   // side band of the base
+        float t=clamp((p.y-yS)/bt,0.,1.);
+        float shade=.36+.3*sn+.42*exp(-sq((u+.38)/.2))+.12*exp(-sq((u-.55)/.12));   // cylinder: soft-box highlight left, rim light right [visual]
+        vec3 c=vec3(.6,.64,.67)*shade*(.94+.06*noise(vec2(p.x*.9,p.y*.08)));       // brushed steel, horizontal grain
+        c*=mix(1.,.55,ss(.5,1.,t));                                             // rolled bottom edge turns away from the light
+        c+=(vec3(.25,.4,1.)*.6+vec3(1.,.45,.15)*.5*heat)*heat*ss(.3,1.,t)*sn*(.6+.4*noise(vec2(p.x*.05,uT*3.)));   // flame light from below
+        c=mix(c,vec3(.03),ss(.9,1.,t)*.7);                                      // dark contact line
+        float a=1.-ss(yB-.4,yB+.6,p.y); return vec4(c*a,a); }
+      if(p.y>=yB&&heat>0.){   // flame tongues licking out from under the base edge (additive: alpha 0)
+        float d=p.y-yB, lick=ss(.35,1.,heat), tongues=pow(noise(vec2(p.x*.09-uT*1.3,uT*2.2)),2.)*1.6;
+        vec3 g=flameCol(clamp(d/14.,0.,1.),heat)*exp(-d/(3.+5.*lick))*sn*(.25+.75*tongues)*lick*.7;
+        return vec4(g,0.); }
+      vec2 w=vec2(p.x-cx,(p.y-bot)/k); float r=length(w);
+      if(r<Ro){
+        float dy=yS-p.y, rw=max(2.2,(Ro-R)*k*sn);   // the wall's top edge is kept at least ~2 px tall on screen, so it never breaks into dashes
+        if(r>R||dy<rw){ float e=r>R?max((r-R)/(Ro-R),1.-dy/rw):1.-dy/rw; vec3 c=vec3(.88,.91,.93)*(.75+.25*sn)-vec3(.25)*ss(.5,1.,e); return vec4(c,1.); }   // top of the cut-down wall
+        float rr=r/R; vec3 c=vec3(.48,.52,.55)*(.86+.04*sin(r*.9+noise(w*.05)*3.)+.08*noise(vec2(r*.3,atan(w.y,w.x)*24.)));   // dry spun-steel floor
+        c+=vec3(.9,.95,1.)*.2*exp(-sq((w.x/R+.3)/.25))*(1.-rr)+vec3(.12)*exp(-sq((w.x/R-.45)/.15))*(1.-rr);
+        c=mix(c,c*vec3(1.08,.96,.82),ss(.75,.1,rr)*min(1.,heat*1.5)*.6);        // faint straw heat tint over the burner
+        c*=1.-.35*ss(.8,1.,rr);                                                  // shading where the floor meets the wall
+        if(uMisc.x>.5) c*=mix(.8,1.,ss(0.,12.,p.y-bot));                         // the liquid's cut face shades the floor just in front of it
+        return vec4(c,1.); } } }
   if(xo>=Ro||p.y<rim||p.y>yCut) return vec4(0.);
-  if(p.y>yCut-cro&&xo>Ro-cro&&length(vec2(xo-(Ro-cro),p.y-(yCut-cro)))>cro) return vec4(0.);
+  if(!metal&&p.y>yCut-cro&&xo>Ro-cro&&length(vec2(xo-(Ro-cro),p.y-(yCut-cro)))>cro) return vec4(0.);   // the pot's solid base continues below, so its corner stays square
   float floorY=bot; if(xo>R-cr) floorY=bot-cr+sqrt(max(0.,cr*cr-sq(xo-(R-cr))));
   if(xo<R&&p.y<floorY) return vec4(0.);
   // distance to the inner edge, for a bevel highlight
@@ -1711,7 +1738,6 @@ vec4 cutFront(vec2 p){
   float dOut=min(Ro-xo,yCut-p.y);
   vec3 c=metal? vec3(.56,.60,.63)+(noise(vec2(p.x*.6,p.y*.6))-.5)*.05 : vec3(.88,.90,.91)+(noise(p*.2)-.5)*.02;
   c+=vec3(.35)*exp(-dIn/1.2)-vec3(.25)*exp(-dOut/1.5); c*=mix(.85,1.,ss(rim,rim+8.,p.y));
-  if(metal) c+=(vec3(.25,.4,1.)*.45+vec3(1.,.45,.15)*.35*uMisc.z)*uMisc.z*exp(-(yCut-p.y)/2.5)*exp(-sq(xo/(R*.62)));
   if(!metal) c=mix(c,vec3(.55,.6,.65),exp(-dIn/2.5)*.4);
   return vec4(c,1.); }
 
