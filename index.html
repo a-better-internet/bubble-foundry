@@ -609,12 +609,17 @@ const LIQUIDS = {
 
 const CONTAINERS = {
   // rimH, radius in m; viewH = metres of scene height drawn; modes = body resonances Hz [tune]
-  glass: { name:'Glass',         rimH:0.15, radius:0.035, viewH:0.27, widthScale:1.7, widthM:0.07, modes:[1250,2900,5100], bodyGain:0.05, column:1.2 },
-  pot:   { name:'Metal pot',     rimH:0.20, radius:0.11,  viewH:0.36, widthScale:1.0, widthM:0.22, modes:[420,1180,2650],  bodyGain:0.06, column:0.8 },
-  tub:   { name:'Porcelain tub', rimH:0.50, radius:0.70,  viewH:0.85, widthScale:1.0, widthM:1.4,  modes:[180,520,1300],   bodyGain:0.04, column:0.3 },
+  // corner = inner floor-corner radius as a fraction of the drawn inner radius [visual]; walls, sim wall pops and both renderers use it
+  glass: { name:'Glass',         corner:0,    rimH:0.15, radius:0.035, viewH:0.27, widthScale:1.7, widthM:0.07, modes:[1250,2900,5100], bodyGain:0.05, column:1.2 },
+  pot:   { name:'Metal pot',     corner:0.07, rimH:0.20, radius:0.11,  viewH:0.36, widthScale:1.0, widthM:0.22, modes:[420,1180,2650],  bodyGain:0.06, column:0.8 },
+  tub:   { name:'Porcelain tub', corner:0.32, rimH:0.50, radius:0.70,  viewH:0.85, widthScale:1.0, widthM:1.4,  modes:[180,520,1300],   bodyGain:0.04, column:0.3 },
   // open water: minD/maxD = depth slider range in m. The pond's water level rises in its basin; the ocean's seabed moves.
-  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.93, defDepth:1.5, minD:0.05, maxD:1.6 },
-  ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10,  minD:0.5,  maxD:30 },
+  // bubblePx = drawn bubble size in px per mm of radius [visual]. basin = the pond's drawn cross-section [visual]:
+  // top/bottom edges as fractions of tank height, widths wT/wB as fractions of tank width, wall curve exponent, inner
+  // margin in px, and refW = the tank width (px) at which the sim's wall pops match the drawing exactly.
+  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.93, defDepth:1.5, minD:0.05, maxD:1.6, bubblePx:1.8,
+           basin:{ top:0.30, wT:0.90, wB:0.34, exp:0.55, margin:6, refW:1100 } },
+  ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10,  minD:0.5,  maxD:30, bubblePx:1.8 },
 };
 
 const SPACES = { none:{name:'None',mix:0,rt:1,damp:0.3}, room:{name:'Room',mix:0.18,rt:0.55,damp:0.35}, cave:{name:'Cave',mix:0.42,rt:3.2,damp:0.55} }; // [tune]
@@ -624,7 +629,7 @@ const TUNE = {
   toolGain:0.32, dripGain:0.30, dripSplash:0.035, dripXi:0.5,
   rainBubGain:0.4, rainSplash:0.014, rainXi:0.3,
   faucetBubGain:0.05, faucetXi:0.25, faucetSplash:0.02, faucetStream:0.05,
-  ventGain:0.18, boilCrackGain:0.15, boilRiseGain:0.09, handGain:0.07, gloopGain:0.3, popGain:0.06,
+  ventGain:0.18, boilCrackGain:0.15, boilRiseGain:0.09, handGain:0.07, gloopGain:0.3, popGain:0.06, wallPopGain:0.025,
   formXi:0.1,
 };
 
@@ -711,7 +716,7 @@ class Sim {
     this.faucet={ active:false, x:0.5, h:0.15, flow:0, latched:false, hover:false };
     this.hand={ down:false, x:0.5, yf:0, hAbove:0, sub:false, speed:0, sx:0, sy:0, t:0, wasSub:false, moved:false };
     this.fill=settings.fill; this.lastSpawn=null; this.nextId=1;
-    this.counters={ impacts:0, rain:0, drip:0, vent:0, boilCollapse:0, boilRise:0, faucet:0, hand:0, bursts:0, domes:0 };
+    this.counters={ impacts:0, rain:0, drip:0, vent:0, boilCollapse:0, boilRise:0, faucet:0, hand:0, bursts:0, domes:0, wallPops:0 };
     this.log=null;                     // set to [] to record dome/burst/spawn log (tests)
     this.radLog=new Float32Array(2000); this.radPos=0; this.radN=0;
     this.ventPhase=0;
@@ -775,7 +780,10 @@ class Sim {
     if(this.np>=PHYS.MAX_PARTICLES) return -1;
     const i=this.np++;
     this.px[i]=x; this.py[i]=yf; this.pr[i]=r; this.pk[i]=kind; this.pt0[i]=this.time+this.lead;
-    this.pd[i]=flash?Math.min(flash.d,40):30; this.pa[i]=flash&&flash.voiced!==false?1:0.35; this.pdt[i]=0; this.pw[i]=this.rand()*6.28; this.pl[i]=0; this.pdome[i]=0;
+    this.pd[i]=flash?Math.min(flash.d,40):30; this.pa[i]=flash&&flash.voiced!==false?1:0.35; this.pw[i]=this.rand()*6.28; this.pdt[i]=(this.pw[i]*1.618)%6.2832;   // pdt: wander phase while rising (dome countdown later)
+    this.pl[i]=0; this.pdome[i]=0;
+    // a bubble born against a wall starts just inside it (3% margin, so rounding and its first sideways step don't pop it at once)
+    { const lim=this.wallFitX(yf,Sim.rEff(r)*1.03+2e-4); this.px[i]=0.5+clamp(x-0.5,-lim,lim); }
     return i;
   }
   removeParticle(i){ const j=--this.np; if(i!==j){ this.px[i]=this.px[j]; this.py[i]=this.py[j]; this.pr[i]=this.pr[j]; this.pk[i]=this.pk[j]; this.pt0[i]=this.pt0[j];
@@ -820,6 +828,31 @@ class Sim {
       this.ripple(x,Math.min(1,rmm/6)); this.sprayAt(x,Math.round(rmm/1.5),0.9);
     }
   }
+  // A bubble whose drawn outline reaches a container wall bursts against it: a soft underwater tick, no surface ripple.
+  wallPop(t,i){ const r=this.pr[i], rmm=r*1e3; this.counters.wallPops++; if(this.log) this.log.push({type:'wallPop',t,r,yf:this.py[i]});
+    this.noise(t,TUNE.wallPopGain*Math.min(2,Math.sqrt(rmm/2)),180+120*this.rand(),900+700*this.rand(),0.8,this.px[i],1,0.0006);
+    this.pk[i]=3; this.pl[i]=0; }
+  // Width between the walls at height yf, in the same units as bubble radii, as the tank view draws it (canvas-independent).
+  // Vessels: inner diameter × the view's width exaggeration. Pond: the stylised basin at a 1100 px reference width,
+  // where bubbles are drawn at 1.8 px/mm [visual]. Ocean: no walls.
+  // Wall geometry in the units of bubble radii, as the tank view draws it, independent of the canvas.
+  // Vessels: drawn inner radius Rv = radius × widthScale, with the floor corner rounded (CONTAINERS.corner).
+  // Pond: the basin profile (CONTAINERS.pond.basin) at its reference width. Ocean: no walls.
+  wallHalf(yf){ const c=this.cont();
+    if(!c.open){ const Rv=c.radius*(c.widthScale||1), cr=(c.corner||0)*Rv, hb=(1-yf)*this.liquidDepth();
+      return hb<cr? Rv-cr+Math.sqrt(Math.max(0,cr*cr-(cr-hb)*(cr-hb))) : Rv; }
+    if(!c.basin) return Infinity;
+    const b=c.basin, f=clamp(this.s.depth/c.maxD,0.02,1), yb=(1-f)+f*yf;
+    return b.refW*(b.wB+(b.wT-b.wB)*Math.pow(clamp(1-yb,0,1),b.exp))/2/(c.bubblePx*1000); }
+  // Half the span that x = 0..1 maps across at height yf: vessels the full inner width, the pond its width less the margin (as toX draws it).
+  xSpan(yf){ const c=this.cont(); if(!c.open) return c.radius*(c.widthScale||1); return Math.max(1e-4,this.wallHalf(yf)-c.basin.margin/(c.bubblePx*1000)); }
+  // Distance of x from the tank centre line in the same units (vessels map x over the full inner width, the pond over its width at that height).
+  wallDist(x,yf){ const c=this.cont(); if(c.open&&!c.basin) return 0; return Math.abs(x-0.5)*2*this.xSpan(yf); }
+  // Drawn half-width of a bubble (large bubbles flatten and widen as they rise), as both renderers draw it.
+  static rEff(r){ return r*(1+0.25*smoothstep(1.5,6,r*1e3)); }
+  hitsWall(x,yf,re){ return this.wallDist(x,yf)+re>this.wallHalf(yf); }
+  // Largest |x−0.5| at which a bubble of drawn half-width re still fits inside the walls at height yf.
+  wallFitX(yf,re){ const half=this.wallHalf(yf); if(!isFinite(half)) return 0.5; return Math.max(0,(half-re)/(2*this.xSpan(yf))); }
   // ---------- sim rise speed (stylised floor for viscous liquids) ----------
   simRise(r){ const liq=this.liq(); let v=physics.riseSpeed(r,liq);
     if(liq.riseMul<1) v=Math.max(v,physics.waterRise(r)*(r>=2e-3?0.5:0.25)); return v; }
@@ -964,13 +997,18 @@ class Sim {
       if(k===3){ if(this.pl[i]>0.08) this.removeParticle(i); continue; }
       if(k===2){ // dome at surface
         this.pdt[i]-=dt; this.pdome[i]=Math.min(1,this.pdome[i]+dt*2);
-        if(this.pdt[i]<=0){ this.burst(t,i,true); this.removeParticle(i); }
+        if(this.pdt[i]<=0||this.hitsWall(this.px[i],0,this.pr[i]*(1+0.8*this.pdome[i]))){ this.burst(t,i,true); this.removeParticle(i); }
         continue;
       }
       const r=this.pr[i];
       this.py[i]-=this.simRise(r)/md*dt;
       this.pw[i]+=dt*(8+4/(r*1e3+0.3));
       if(this.pl[i]>25){ this.removeParticle(i); continue; }
+      // rising bubbles wander sideways (path instability; slow seeded zigzag, about 12% of the rise speed [visual]),
+      // and burst when their drawn outline meets a wall
+      if(!(cont.open&&!cont.basin)){ const span=2*this.xSpan(this.py[i]);
+        this.px[i]+=0.12*this.simRise(r)*Math.sin(this.pl[i]*1.6+this.pdt[i])/span*dt;
+        if(this.hitsWall(this.px[i],this.py[i],Sim.rEff(r))){ this.wallPop(t,i); continue; } }
       if(this.py[i]<=0){
         this.py[i]=0;
         if(liq.dome>0&&r>3e-3){ this.pk[i]=2; this.pdt[i]=Math.max(0.2,(0.2+1.3*R())*liq.dome); this.counters.domes++; if(this.log) this.log.push({type:'dome',t,r}); }
@@ -1073,20 +1111,19 @@ function fitCanvas(c,ctx){ DPR=window.devicePixelRatio||1; const r=c.getBounding
 function computeGeom(W,H){
   const c=sim.cont(), g={W,H,open:!!c.open,c};
   if(c===CONTAINERS.pond){ // a basin cut into the ground: the water level follows the depth setting
-    const yTop=H*0.30, yB=H*c.bottom, cx=W/2, hwT=W*0.45, hwB=W*0.17, f=clamp(sim.s.depth/c.maxD,0.02,1);
-    g.surf=yB-f*(yB-yTop); g.bottom=yB; const hw=hwB+(hwT-hwB)*Math.pow(clamp((yB-g.surf)/(yB-yTop),0,1),0.55);
+    const b=c.basin, yTop=H*b.top, yB=H*c.bottom, cx=W/2, hwT=W*b.wT/2, hwB=W*b.wB/2, f=clamp(sim.s.depth/c.maxD,0.02,1);
+    g.surf=yB-f*(yB-yTop); g.bottom=yB; const hw=hwB+(hwT-hwB)*Math.pow(clamp((yB-g.surf)/(yB-yTop),0,1),b.exp);
     g.x0=cx-hw; g.x1=cx+hw; g.pond={cx,yTop,yB,hwT,hwB}; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
   else if(c.open){ // open ocean: the seabed rises into view as the depth gets shallower (log scale)
     g.surf=H*c.surf; const f=clamp(Math.log(sim.s.depth/c.minD)/Math.log(c.maxD/c.minD),0,1);
     g.bottom=g.surf+(H-g.surf)*(0.22+0.78*f); g.x0=0; g.x1=W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
   else { const pad=H*0.07, padB=H*0.13; g.pxPerM=(H-pad-padB)/c.viewH; let w=2*c.radius*g.pxPerM*c.widthScale; w=Math.min(w,W*0.84);
     g.x0=(W-w)/2; g.x1=g.x0+w; g.bottom=H-padB; g.rim=g.bottom-c.rimH*g.pxPerM; g.surf=g.bottom-sim.fill*c.rimH*g.pxPerM; g.airPxPerM=g.pxPerM; }
-  const hwAt=y=>{ const P=g.pond; return P.hwB+(P.hwT-P.hwB)*Math.pow(clamp((P.yB-y)/(P.yB-P.yTop),0,1),0.55); };
-  g.toX=(x,yf)=>{ if(g.pond&&yf>0){ const y=g.surf+yf*(g.bottom-g.surf), hw=Math.max(4,hwAt(y)-6); return g.pond.cx+(x-0.5)*2*hw; } return g.x0+x*(g.x1-g.x0); };
+  g.toX=(x,yf)=>{ if(g.pond&&yf>0){ const y=g.surf+yf*(g.bottom-g.surf), hw=Math.max(4,gPondHwAt(g,y)-c.basin.margin); return g.pond.cx+(x-0.5)*2*hw; } return g.x0+x*(g.x1-g.x0); };
   g.toY=yf=>g.surf+yf*(g.bottom-g.surf);
   g.airY=h=>g.surf-h*g.airPxPerM;
-  g.rpx=r=>c.open? clamp(r*1e3*1.8,0.8,40) : clamp(r*g.pxPerM,0.8,40);
-  g.toSim=(px,py)=>{ let x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(g.pond&&py>g.surf){ const hw=Math.max(4,hwAt(Math.min(py,g.bottom))-6); x=clamp((px-g.pond.cx)/(2*hw)+0.5,0,1); }
+  g.rpx=r=>c.open? clamp(r*1e3*c.bubblePx,0.8,40) : clamp(r*g.pxPerM,0.8,40);
+  g.toSim=(px,py)=>{ let x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(g.pond&&py>g.surf){ const hw=Math.max(4,gPondHwAt(g,Math.min(py,g.bottom))-c.basin.margin); x=clamp((px-g.pond.cx)/(2*hw)+0.5,0,1); }
     if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
     return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
   g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*Math.max(20,g.surf-16) : g.surf+L*Math.max(20,g.bottom-g.surf-12); };
@@ -1297,7 +1334,7 @@ function drawLiquid(ctx,g,t,dtF){
   }
   // --- foam: little bubbles sitting on the surface, drifting and popping ---
   for(let k=FX.foam.length-1;k>=0;k--){ const f=FX.foam[k]; f.life+=dtF; f.x+=f.vx*dtF; f.vx*=Math.exp(-dtF*1.5); if(f.life>f.max||f.x<0||f.x>1){ FX.foam.splice(k,1); continue; }
-    const a=Math.min(1,f.life*8)*(1-f.life/f.max), x=g.x0+f.x*L, y=g.surf+waveAt(f.x)-f.r*0.6;
+    const a=Math.min(1,f.life*8)*(1-f.life/f.max), x=clampWall(g,null,g.x0+f.x*L,g.surf,f.r+0.8), y=g.surf+waveAt(f.x)-f.r*0.6;
     ctx.fillStyle=rgba(look.foam,0.35*a); ctx.strokeStyle=look.glow?`rgba(255,140,60,${0.6*a})`:`rgba(255,255,255,${0.75*a})`; ctx.lineWidth=0.8;
     ctx.beginPath(); ctx.arc(x,y,f.r,0,6.283); ctx.fill(); ctx.stroke(); }
   drawBubbles(ctx,g,t,look,true); // domes above the surface
@@ -1318,7 +1355,7 @@ function drawBubbles(ctx,g,t,look,domes){
     const k=sim.pk[i]; if(domes!==(k===2)) continue;
     const r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i],sim.py[i]); const y=g.toY(sim.py[i]);
     if(k===2){ // dome / cap swelling at the surface before it bursts
-      const cr=rp*(1+0.8*sim.pdome[i]), ys=g.surf+waveAt(sim.px[i])-1;
+      const cr=rp*(1+0.8*sim.pdome[i]), ys=g.surf+waveAt(sim.px[i])-1; x=clampWall(g,null,x,g.surf,cr+1);
       ctx.save(); ctx.beginPath(); ctx.rect(x-cr-2,ys-cr*1.2-4,cr*2+4,cr*1.2+5); ctx.clip();
       const dg=ctx.createRadialGradient(x-cr*0.35,ys-cr*0.6,cr*0.05,x,ys,cr);
       if(dark){ dg.addColorStop(0,'rgba(90,40,20,1)'); dg.addColorStop(0.8,'rgba(40,18,10,1)'); dg.addColorStop(1,'rgba(255,140,50,0.9)'); }
@@ -1330,10 +1367,10 @@ function drawBubbles(ctx,g,t,look,domes){
       const fa=now-sim.pt0[i], ff=fa<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*fa); if(ff>0.03){ const R=(cr+6)*1.5; ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=Math.min(0.9,ff); ctx.drawImage(glow,x-R,ys-R*0.8,2*R,2*R); ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over'; }
       continue;
     }
-    if(k===3){ const a=Math.max(0,1-sim.pl[i]/0.08); ctx.globalAlpha=a; ctx.drawImage(glow,x-4,y-4,8,8); ctx.globalAlpha=1; continue; }
+    if(k===3){ x=clampWall(g,null,x,y,4); const a=Math.max(0,1-sim.pl[i]/0.08); ctx.globalAlpha=a; ctx.drawImage(glow,x-4,y-4,8,8); ctx.globalAlpha=1; continue; }
     const age=now-sim.pt0[i], fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
     const rmm=r*1e3, ob=smoothstep(1.5,6,rmm), wob=Math.sin(sim.pw[i]*1.7);
-    x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
+    { const m=rp*(1+0.25*ob)+1; x=clampWall(g,null,x,y,m); drawnPush(g,x,y,m); }   // never drawn across a wall
     if(fl>0.03){ const R=(rp+3+6*fl)*1.6; ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=Math.min(0.9,fl); ctx.drawImage(glow,x-R,y-R,2*R,2*R); ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over'; }
     if(rp<1.6){ ctx.fillStyle=dark?'rgba(255,170,80,0.8)':'rgba(232,246,255,0.8)'; ctx.fillRect(x-rp,y-rp,rp*2,rp*2); continue; }
     const w=rp*2*(1+0.2*ob+0.05*ob*wob), h=rp*2*(1-0.16*ob-0.05*ob*wob); // large bubbles flatten and wobble as they rise
@@ -1342,7 +1379,7 @@ function drawBubbles(ctx,g,t,look,domes){
 }
 
 /* ---- scene: backdrop, container back and front ---- */
-function drawTank(){
+function drawTank(){ DRAWN.n=0;
   const {W,H}=fitCanvas(tank,tctx); const g=G=computeGeom(W,H), ctx=tctx, t=sim.time, c=g.c, look=LOOK[S.liquid]||LOOK.water;
   const dtF=clamp(t-FX.lastT,0,0.05); FX.lastT=t;
   waveEnsure(g);
@@ -1413,7 +1450,7 @@ function drawOverlay(ctx,g,t,W,H,look){
     for(let k=0;k<7;k++){ const x=W*(0.08+k*0.14), l=18+((k*37)%30); ctx.beginPath(); ctx.moveTo(x-6,24); ctx.lineTo(x,24+l); ctx.lineTo(x+6,24); ctx.fill(); } }
   if(S.rain.on&&S.rain.rate>0){ ctx.strokeStyle='rgba(170,210,235,0.22)'; ctx.lineWidth=1; ctx.beginPath(); const nr=Math.min(160,S.rain.rate/5);
     for(let i=0;i<nr;i++){ const x=g.x0+Math.random()*(g.x1-g.x0), y=Math.random()*g.surf; ctx.moveTo(x,y); ctx.lineTo(x-1.5,y+11); } ctx.stroke(); }
-  if(S.vent.on){ const vx=g.toX(S.vent.x,1), vy=g.bottom-3; const sg=ctx.createRadialGradient(vx-2,vy-2,0,vx,vy,8); sg.addColorStop(0,'#9aa3a8'); sg.addColorStop(0.6,'#4a5257'); sg.addColorStop(1,'#22282b');
+  if(S.vent.on){ const vx=clampWall(g,GLR.ok?glVessel(g):null,g.toX(S.vent.x,1),g.bottom-3,9), vy=g.bottom-3; const sg=ctx.createRadialGradient(vx-2,vy-2,0,vx,vy,8); sg.addColorStop(0,'#9aa3a8'); sg.addColorStop(0.6,'#4a5257'); sg.addColorStop(1,'#22282b');
     ctx.fillStyle=sg; ctx.beginPath(); ctx.ellipse(vx,vy,8,4,0,0,6.283); ctx.fill(); }
   if(GLR.ok&&c.open&&S.boil.on){ const x0=g.pond?g.pond.cx-g.pond.hwB:g.x0, x1=g.pond?g.pond.cx+g.pond.hwB:g.x1; ctx.fillStyle=`rgba(255,140,50,${0.15+0.5*S.boil.heat})`; ctx.fillRect(x0,g.bottom-3,x1-x0,3); }
   if(c===CONTAINERS.pot&&S.boil.on&&S.boil.heat>0&&!GLR.ok){ const yb=g.bottom+22, x0=g.x0, x1=g.x1;
@@ -1487,7 +1524,7 @@ uniform vec4 uOpen;  // pond: cx, yTop, yBottom, half-width at top
 uniform vec4 uOpen2; // pond half-width at bottom, surface band height, open-water k, table back edge y
 uniform vec3 uSig,uScat,uEmit; uniform vec4 uOpt; // turbidity, gloss, F0, micro ripple
 uniform float uCaust,uWaveE,uWaveN,uSpace;
-uniform vec2 uX01;
+uniform vec2 uX01; uniform vec2 uShape;   // CONTAINERS: floor-corner fraction, pond basin wall exponent
 uniform sampler2D uWave;
 uniform vec4 uRing[24]; uniform int uNRing; uniform vec2 uRingK;
 float sq(float x){ return x*x; }
@@ -1528,16 +1565,60 @@ vec3 backdrop(vec2 p){
   c+=vec3(.10,.11,.12)*exp(-(p.y-yT)/1.5); c*=.95+.05*noise(p*vec2(.015,.4)); return c; }
 
 /* ---- liquid surface seen from above: reflection with Fresnel, waves and ring ripples bend it ---- */
+vec3 innerWall(float ui,vec2 p,bool metal);   // defined with the cutaway vessels below
+/* Surface waves: nine travelling capillary-gravity wave trains in many directions, each moving at its own
+   dispersion speed (w = sqrt(g k + s k^3), in px units), on a slowly warped domain so the pattern never repeats.
+   Thick liquids move slowly and lose their short ripples; agitation (bursts, rain, boiling) raises the amplitude
+   and brings the fine ripples in. Returns the surface slope (d/dx, d/dz). All constants are tuned by eye [visual]. */
+vec2 swell(vec2 P){
+  float visc=clamp(uRingK.y/70.,.15,1.), open=uCont>=3?1.:0., sc=mix(1.,3.2,open), ag=clamp(uWaveE,0.,1.5);
+  vec2 Pw=P+22.*(vec2(noise(P*.011+vec2(0.,uT*.05)),noise(P*.011+vec2(7.,-uT*.04)))-.5);
+  vec2 g=vec2(0.); float amp=max(uOpt.w,.005)*(.5+1.2*ag)*.62, kv=uCont>=3? uOpen2.z : uBox.w;   // small floor so lava and honey still breathe
+  for(int i=0;i<9;i++){ float fi=float(i);
+    float lam=sc*80.*pow(.7,fi), kk=6.2831/lam;
+    float th=.6+fi*2.39996; vec2 d=vec2(cos(th),sin(th));
+    float w=sqrt(98.*sc*kk+1800.*kk*kk*kk)*mix(.35,1.,visc);
+    float A=amp*exp(-(1.-visc)*kk*14.)*(i>=5? .25+.75*min(1.,ag) : 1.);
+    A*=ss(2.5,5.,lam/length(vec2(d.x,d.y/kv)));   // fade trains finer than ~3 screen px (the plane is foreshortened by k), so they never alias
+    g+=d*A*cos(dot(d,Pw)*kk-w*uT+fi*1.7); }
+  return g; }
 vec3 surfaceTop(vec2 p,float zw,vec3 below){
   float gx=-(waveH(p.x+2.)-waveH(p.x-2.))*.25, gz=0.;
   for(int i=0;i<24;i++){ if(i>=uNRing) break; vec4 R=uRing[i]; vec2 d=vec2(p.x-R.x,zw-R.y); float dist=length(d)+1e-3;
     float ph=dist-R.z*uRingK.y; float e=exp(-ph*ph*uRingK.x*uRingK.x/16.)*exp(-R.z*1.4)*R.w; float dr=e*cos(ph*uRingK.x)*.32; gx+=dr*d.x/dist; gz+=dr*d.y/dist; }
-  vec2 q=vec2(p.x,zw)*.05; gx+=uOpt.w*(noise(q+vec2(uT*.5,0.))-.5)*2.; gz+=uOpt.w*(noise(q*1.4+vec2(3.,uT*.4))-.5)*2.;
+  vec2 sw=swell(vec2(p.x,zw)); gx+=sw.x; gz+=sw.y;
+  below*=1.+clamp((gx*.9+gz*1.8)*4.,-.3,.3);   // light through a curved surface: crests focus, troughs spread
   vec3 n=normalize(vec3(-gx,1.,-gz)); float k=uCont>=3? uOpen2.z : uBox.w;
   vec3 v=normalize(vec3(0.,-k,-1.)); vec3 r=reflect(v,n); float c=max(0.,dot(-v,n));
   float F=uOpt.z+(1.-uOpt.z)*pow(1.-c,5.);
-  vec3 col=mix(below,env(r),clamp(F*(.35+.65*uOpt.y)*1.3,0.,uCont>=3?mix(.25,.8,uOpt.y*uOpt.y):.42));
+  vec3 refl=env(r); float moonG=0.;
+  if(uCont<=2){
+    // Mirror of the real scene: the view meets the surface at a grazing angle, so it mostly reflects what stands behind
+    // it, mirrored about the surface's back edge: the vessel's back wall, its rim, then the room. Slopes bend the image.
+    float Rr=uBox.y, cx=uBox.x, kk=uBox.w, ui=(p.x-cx)/Rr, si=sqrt(max(0.,1.-ui*ui));
+    float sb=uLvl.y+waveH(p.x)-Rr*kk*si, dz=max(0.,zw+Rr*si);
+    vec2 q=vec2(p.x-gx*dz*1.6, 2.*sb-p.y+gz*dz*1.6*kk-gx*2.);
+    float uq=clamp((q.x-cx)/Rr,-1.,1.), wTop=uLvl.x-Rr*kk*sqrt(max(0.,1.-uq*uq));
+    vec3 sc=(uCont==0||q.y<wTop||abs(q.x-cx)>Rr)? backdrop(q)*.9+vec3(.012,.016,.02) : innerWall(uq,q,uCont==1);
+    sc+=vec3(.75)*exp(-abs(q.y-wTop)/1.4)*.5;                       // the rim's top edge, mirrored
+    refl=mix(sc,env(r),.28);
+    F*=mix(.75,1.45,ss(0.,1.,-zw/max(1.,Rr*si)));                // the far part of the surface is seen at a flatter angle: more mirror
+  }
+  else {
+    // open water: the sky mirrored below the far edge, stretched in depth as perspective does, so the moon leaves a
+    // glitter path broken up by the waves [visual]
+    float yH=uLvl.y-uOpen2.y, d=max(0.,p.y-yH);
+    vec2 q=vec2(p.x-gx*600.*(d/uOpen2.y+.2), yH-d*2.8+gz*500.);
+    refl=mix(refl,skyCol(q)*1.15,.55);
+    moonG=exp(-length((q-vec2(uRes.x*.8,uRes.y*.09))*vec2(1.,.55))/9.); }
+  vec3 col=mix(below,refl,clamp(F*(.45+.55*uOpt.y)*1.35,0.,uCont>=3?mix(.25,.8,uOpt.y*uOpt.y):.65));
+  col+=vec3(.8,.84,.82)*moonG*1.4*(.3+.7*uOpt.y);   // the moon's glitter path
   vec3 L=normalize(vec3(-.4,.8,-.45)); vec3 Hh=normalize(L-v); col+=vec3(1.,.97,.92)*pow(max(dot(n,Hh),0.),40.+400.*uOpt.y)*1.4*uOpt.y;
+  // a light behind and above the vessel, close to the mirror direction: ripples catch it as moving sparkles [visual]
+  // (its half-vector sits ~3° off vertical, so only wave faces tilted that way light up)
+  float g2=max(dot(n,normalize(vec3(.02,1.,.05))),0.);
+  float thick=1.-clamp(uRingK.y/70.,.15,1.);                           // 0 for water, ~0.7 for honey, lava
+  col+=vec3(1.,.98,.95)*(pow(g2,6000.)*1.1*uOpt.y+pow(g2,500.)*.08*uOpt.y+pow(g2,70.)*.10*thick)*(uCont>=3?.6:1.);   // thick liquids: smooth glossy sheen
   if(uLiq==4) col=mix(col,uScat*(.75+.5*fbm(vec2(p.x,zw)*.05)),.55)+vec3(.9,.85,.7)*pow(max(dot(n,Hh),0.),30.)*.25;
   if(uLiq==5){ vec3 vv=vor(vec2(p.x,zw)*.03+vec2(0.,uT*.01),uT*.05); float crack=1.-ss(0.,.09,vv.y-vv.x);
     vec3 crust=vec3(.075,.035,.025)*(.6+.8*noise(vec2(p.x,zw)*.2)); col=mix(crust+col*.08,uEmit*(1.1+.3*sin(uT*2.+p.x*.05)),crack); }
@@ -1623,7 +1704,7 @@ vec4 vesselCut(vec2 p){
   float cx=uBox.x,R=uBox.y,Ro=uBox.z,k=uBox.w, rim=uLvl.x,surf=uLvl.y,bot=uLvl.z,bt=uLvl.w; bool metal=uCont==1;
   float u=(p.x-cx)/Ro; if(abs(u)>=1.) return vec4(0.);
   float s=sqrt(1.-u*u), ryO=Ro*k, ryI=R*k, yTop=rim-ryO*s; if(p.y<yTop) return vec4(0.);
-  float xo=abs(p.x-cx), cr=metal? R*.07 : R*.32, cro=cr+(Ro-R), yCut=bot+bt;
+  float xo=abs(p.x-cx), cr=uShape.x*R, cro=cr+(Ro-R), yCut=bot+bt;
   if(p.y>yCut) return vec4(0.);
   if(p.y>yCut-cro&&xo>Ro-cro&&length(vec2(xo-(Ro-cro),p.y-(yCut-cro)))>cro) return vec4(0.);
   float ui=(p.x-cx)/R, si=abs(ui)<1.? sqrt(1.-ui*ui):0.;
@@ -1698,7 +1779,7 @@ vec3 stove(vec2 p,vec3 col){
   return col; }
 vec4 cutFront(vec2 p){
   float cx=uBox.x,R=uBox.y,Ro=uBox.z,rim=uLvl.x,bot=uLvl.z,bt=uLvl.w; bool metal=uCont==1;
-  float xo=abs(p.x-cx), cr=metal? R*.07 : R*.32, cro=cr+(Ro-R), yCut=bot+bt;
+  float xo=abs(p.x-cx), cr=uShape.x*R, cro=cr+(Ro-R), yCut=bot+bt;
   // handles (pot): short tubes on both sides
   if(metal){ float hy=rim+(bot-rim)*.13; float hx=xo-Ro; if(hx>-2.&&hx<30.&&abs(p.y-hy-hx*.12)<4.5){ float t=(p.y-hy-hx*.12)/4.5;
       vec3 c=vec3(.25,.28,.3)+vec3(.6)*exp(-sq((t+.35)/.25)); return vec4(c,1.); } }
@@ -1742,7 +1823,7 @@ vec4 cutFront(vec2 p){
   return vec4(c,1.); }
 
 /* ---- open water: pond cutaway in the ground, open ocean with a seabed ---- */
-float hwP(float y){ return uOpen2.x+(uOpen.w-uOpen2.x)*pow(clamp((uOpen.z-y)/max(1.,uOpen.z-uOpen.y),0.,1.),.55); }
+float hwP(float y){ return uOpen2.x+(uOpen.w-uOpen2.x)*pow(clamp((uOpen.z-y)/max(1.,uOpen.z-uOpen.y),0.,1.),uShape.y); }
 vec3 openWater(vec2 p,float surf){
   float d=p.y-surf, dm=d/max(1.,uLvl.z-surf)*uMisc.w; bool pond=uCont==3;
   float path=pond? 170. : 900.; vec3 T=exp(-uSig*path/100.)*(1.-uOpt.x);
@@ -1908,12 +1989,12 @@ function glScene(gl,W,H,g,V,opt,pass){ const p=GLR.pS; gl.useProgram(p); const c
   gl.uniform3fv(glU(p,'uSig'),opt.sig); gl.uniform3fv(glU(p,'uScat'),opt.scat); gl.uniform3fv(glU(p,'uEmit'),opt.emit);
   gl.uniform4f(glU(p,'uOpt'),opt.turb,opt.gloss,opt.F0,opt.rip);
   gl.uniform1f(glU(p,'uCaust'),opt.caust); gl.uniform1f(glU(p,'uWaveE'),GLR.lastE); gl.uniform1f(glU(p,'uWaveN'),FX.n); gl.uniform1f(glU(p,'uSpace'),S.space==='cave'?1:0);
-  gl.uniform2f(glU(p,'uX01'),g.x0,g.x1);
+  gl.uniform2f(glU(p,'uX01'),g.x0,g.x1); gl.uniform2f(glU(p,'uShape'),c.corner||0,CONTAINERS.pond.basin.exp);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,GLR.tex); gl.uniform1i(glU(p,'uWave'),0);
   gl.uniform4fv(glU(p,'uRing'),GLR.rb); gl.uniform2f(glU(p,'uRingK'),opt.ringK,opt.ringV); gl.uniform1i(glU(p,'uNRing'),Math.min(24,GLR.rings.length));
   gl.drawArrays(gl.TRIANGLES,0,3); }
 
-function drawTankGL(){
+function drawTankGL(){ DRAWN.n=0;
   const {W,H}=fitCanvas(tank,tctx); tctx.clearRect(0,0,W,H);
   const g=G=computeGeom(W,H), t=sim.time, look=LOOK[S.liquid]||LOOK.water, opt=GL_OPT[S.liquid]||GL_OPT.water, gl=GLR.gl, cv=GLR.cv;
   const dtF=clamp(t-FX.lastT,0,0.05); FX.lastT=t;
@@ -1952,10 +2033,11 @@ function drawTankGL(){
   for(let i=0;i<sim.np;i++){
     const k=sim.pk[i], r=sim.pr[i], rp=g.rpx(r); let x=g.toX(sim.px[i],sim.py[i]); const y=g.toY(sim.py[i]);
     const age=t-sim.pt0[i], fl=age<0?0:sim.pa[i]*Math.exp(-sim.pd[i]*age);
-    if(k===2){ const cr=rp*(1+0.8*sim.pdome[i]); glPush(x,g.surf+waveAt(sim.px[i])-0.5,cr,cr*(0.75+0.35*sim.pdome[i]),1,fl,0,1,0,0,0,0); continue; }
-    if(k===3){ glPush(x,y,4,4,2,Math.max(0,1-sim.pl[i]/0.08),0,1,0,0,0,0); continue; }
-    const rmm=r*1e3, ob=smoothstep(1.5,6,rmm), wob=Math.sin(sim.pw[i]*1.7); x+=Math.sin(sim.pw[i])*Math.min(3,rp*0.35);
-    if(V&&ci>0){ const cr=ci===1?V.R*0.07:V.R*0.32, y0=g.bottom-cr; let lim=V.R-rp-1; if(y>y0) lim=Math.min(lim,V.R-cr+Math.sqrt(Math.max(0,cr*cr-(y-y0)*(y-y0)))-rp-1); x=V.cx+clamp(x-V.cx,-Math.max(0,lim),Math.max(0,lim)); }
+    if(k===2){ const cr=rp*(1+0.8*sim.pdome[i]); x=clampWall(g,V,x,g.surf,cr+1); glPush(x,g.surf+waveAt(sim.px[i])-0.5,cr,cr*(0.75+0.35*sim.pdome[i]),1,fl,0,1,0,0,0,0); continue; }
+    if(k===3){ x=clampWall(g,V,x,y,4); glPush(x,y,4,4,2,Math.max(0,1-sim.pl[i]/0.08),0,1,0,0,0,0); continue; }
+    const rmm=r*1e3, ob=smoothstep(1.5,6,rmm), wob=Math.sin(sim.pw[i]*1.7);
+    const m=rp*(1+0.25*ob)+1;   // drawn half-width: never drawn across a wall (the sim bursts bubbles that reach one)
+    x=clampWall(g,V,x,y,m); drawnPush(g,x,y,m);
     let att=1; if(ci===0){ const u=(x-V.cx)/ri, si=Math.sqrt(Math.max(0,1-u*u)); const s=(opt.sig[0]+opt.sig[1]+opt.sig[2])/3; att=Math.exp(-s*ri*si/100)*(1-0.6*opt.turb)+0.25; }
     else if(opt.turb>0.5) att=0.6;
     glPush(x,y,rp*(1+0.2*ob+0.05*ob*wob),rp*(1-0.16*ob-0.05*ob*wob),0,fl,0,Math.min(1,att),0,0,0,0);
@@ -1964,7 +2046,7 @@ function drawTankGL(){
   const ryS=g.open?H*0.07:V.R*V.k;
   for(let k=FX.foam.length-1;k>=0;k--){ const f=FX.foam[k]; f.life+=dtF; f.x+=f.vx*dtF; f.vx*=Math.exp(-dtF*1.5); if(f.life>f.max||f.x<0||f.x>1||(!g.open&&sim.fill<0.03)){ FX.foam.splice(k,1); continue; }
     const a=Math.min(1,f.life*8)*(1-f.life/f.max); let z=f.z??0; if(g.open||ci>0) z=-Math.abs(z); const fc=look.foam;
-    glPush(g.x0+f.x*(g.x1-g.x0),g.surf+waveAt(f.x)+z*ryS*0.9-f.r*0.4,f.r,f.r*0.8,4,0,0,1,fc[0]/255,fc[1]/255,fc[2]/255,0.85*a); }
+    glPush(clampWall(g,V,g.x0+f.x*(g.x1-g.x0),g.surf,f.r),g.surf+waveAt(f.x)+z*ryS*0.9-f.r*0.4,f.r,f.r*0.8,4,0,0,1,fc[0]/255,fc[1]/255,fc[2]/255,0.85*a); }
   glDrawInst(gl,W,H,opt);
   // pass 1: front glass, cut faces, pond soil
   glScene(gl,W,H,g,V,opt,1);
@@ -1979,6 +2061,18 @@ function drawTankGL(){
   drawOverlay(tctx,g,t,W,H,look);
 }
 
+// Keep a shape of half-width m inside the walls at height y (pond basin, vessel inner radius); open ocean has none.
+// Wall half-width (px) at height y, as drawn: the pond basin, or a vessel's inner radius with its rounded floor corner.
+// What the renderers drew this frame (bubble centre x, y and half-width), for tests. Preallocated, reused each frame.
+const DRAWN={n:0,a:new Float32Array(3*4096)};
+function drawnPush(g,x,y,m){ if(DRAWN.n>=4096) return; const o=DRAWN.n++*3; DRAWN.a[o]=x; DRAWN.a[o+1]=y; DRAWN.a[o+2]=m; }
+function wallHalfPx(g,y){ if(g.pond) return gPondHwAt(g,y); if(g.open) return Infinity;
+  const R=(g.x1-g.x0)/2, cr=(g.c.corner||0)*R, y0=g.bottom-cr; return y>y0? R-cr+Math.sqrt(Math.max(0,cr*cr-(y-y0)*(y-y0))) : R; }
+// Keep a shape of half-width m inside the walls at height y (vent stone, flashes, and a guard for canvases whose
+// proportions differ from the sim's reference). Open ocean has no walls.
+function clampWall(g,V,x,y,m){ const half=wallHalfPx(g,y); if(!isFinite(half)) return x;
+  const cx=g.pond?g.pond.cx:(g.x0+g.x1)/2, hw=Math.max(0,half-m); return cx+clamp(x-cx,-hw,hw); }
+function gPondHwAt(g,y){ const P=g.pond; return P.hwB+(P.hwT-P.hwB)*Math.pow(clamp((P.yB-y)/(P.yB-P.yTop),0,1),CONTAINERS.pond.basin.exp); }
 function glRing(x,z,t0,amp){ const r=GLR.rings; if(r.length>=24) r.shift(); r.push({x,z,t0,amp}); }
 
 /* ---------- spectrogram ---------- */
@@ -2364,7 +2458,8 @@ window.BF={
   spawn({r,x=0.5,yf=0.01}){ return sim.toolBubble(x,yf,r*1e3); },
   applyPreset(name){ applySettings(PRESETS[name],name); },
   set(key,v){ setK(key,v); if(key==='fill') sim.fill=v; changed(); syncUI(); },
-  setTool, renderOffline, renderLoop, encodeWav, geom:()=>G, listenerGains:physics.listenerGains,
+  setTool, renderOffline, renderLoop, encodeWav, geom:()=>G,
+  drawn:()=>Array.from(DRAWN.a.subarray(0,DRAWN.n*3)), wallHalfPx:y=>wallHalfPx(G,y), listenerGains:physics.listenerGains,
   Sim, clone, DEFAULT_SETTINGS, get ready(){ return Audio.ready; },
 };
 

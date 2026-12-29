@@ -2,7 +2,7 @@
  {
   "id": "M1.2",
   "pass": true,
-  "detail": "{\"pre\":{\"audio\":\"none\",\"adv\":0.31666666666666554,\"overlay\":true},\"post\":{\"audio\":\"running\",\"overlay\":false}}"
+  "detail": "{\"pre\":{\"audio\":\"none\",\"adv\":0.33333333333333215,\"overlay\":true},\"post\":{\"audio\":\"running\",\"overlay\":false}}"
  },
  {
   "id": "M1.3",
@@ -27,12 +27,12 @@
  {
   "id": "M2.2",
   "pass": true,
-  "detail": "3362 spawns, 0 below 1 mm"
+  "detail": "3446 spawns, 0 below 1 mm"
  },
  {
   "id": "M2.3",
   "pass": true,
-  "detail": "{\"b20\":{\"collapse\":1630,\"rise\":0,\"risers\":0},\"b90\":{\"rise\":394,\"minR\":0.00205,\"statParams\":14}}"
+  "detail": "{\"b20\":{\"collapse\":1630,\"rise\":0,\"risers\":0},\"b90\":{\"rise\":420,\"minR\":0.00205,\"statParams\":14}}"
  },
  {
   "id": "M3.2",
@@ -67,7 +67,7 @@
  {
   "id": "M4.1",
   "pass": true,
-  "detail": "x=0.300 h=5.6 cm (exp 5.6), hud \"5.6 cm · v 1.05 m/s · Q 3.60 L\""
+  "detail": "x=0.300 h=5.5 cm (exp 5.5), hud \"5.6 cm · v 1.05 m/s · Q 3.60 L\""
  },
  {
   "id": "M4.4",
@@ -82,12 +82,12 @@
  {
   "id": "M2.5",
   "pass": true,
-  "detail": "offline render 14.62× real time at max rain + boil (32754 events)"
+  "detail": "offline render 14.68× real time at max rain + boil (32606 events)"
  },
  {
   "id": "M5.2",
   "pass": true,
-  "detail": "N=2880000, seam jump 1.76e-4 vs median step 5.26e-4, seam window -28.5 dB within [-29.8, -23.4]; loop rms -25.9 dBFS peak -4.6 dBFS; rendered in 0.5 s"
+  "detail": "N=2880000, seam jump 1.76e-4 vs median step 5.26e-4, seam window -28.6 dB within [-29.9, -23.4]; loop rms -25.9 dBFS peak -4.5 dBFS; rendered in 0.5 s"
  },
  {
   "id": "M5.3",
@@ -97,12 +97,12 @@
  {
   "id": "M5.4",
   "pass": true,
-  "detail": "max |mix − Σstems| = 4.47e-8"
+  "detail": "max |mix − Σstems| = 5.03e-8"
  },
  {
   "id": "M5.1",
   "pass": true,
-  "detail": "{\"span\":5.236200000000012,\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5.232,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.2s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.2s_vessel.wav\"],\"rms\":0.017970638237500218}"
+  "detail": "{\"span\":5.254,\"stemErr\":1.1920928955078125e-7,\"riff\":\"RIFF\",\"bits\":24,\"ch\":2,\"sr\":48000,\"dur\":5.250666666666667,\"files\":[\"bubblefoundry_rec_rain-on-a-pond_5.3s_mix.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.3s_bubbles.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.3s_splash.wav\",\"bubblefoundry_rec_rain-on-a-pond_5.3s_vessel.wav\"],\"rms\":0.016412478462672846}"
  },
  {
   "id": "M5.5",

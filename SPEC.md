@@ -356,3 +356,43 @@ User feedback: with boiling on, the bottom of the pot looked flatter than the re
   - **Floor shadow:** the shading in front of the liquid's cut face appears only when the pot holds liquid.
   - **2D fallback:** unchanged.
   - **Screenshots:** `docs/screenshot_r4_pot_heat.png`.
+
+### 2.17 Fluid surface and bubbles that burst at walls (2026-12-29)
+User feedback: make the liquid's top surface look more fluid and realistic; bubbles must never stick out past their container, and the wall should pop them.
+- **Surface waves (render only):**
+  - The flat noise slopes on the top surface, which read as static blotches, are replaced by `swell()`: nine travelling capillary-gravity wave trains in spread directions.
+  - Each train moves at its own dispersion speed, ω = √(g k + s k³) in px units, on a slowly warped domain so the pattern never repeats.
+  - Thick liquids (honey, mud, lava; from `GL_OPT.ringV`) move slower and lose their short ripples.
+  - Agitation (bursts, rain, boiling) raises the amplitude and brings in the fine ripples. Open water uses waves about 3× longer. All constants are tuned by eye [visual].
+- **Reflection of the real scene:**
+  - At this viewing angle the surface mostly mirrors what stands behind it, so vessels now reflect the scene itself instead of a generic studio: the back wall, the rim's top edge, then the room, mirrored about the surface's back edge and bent by the wave slopes.
+  - The far part of the surface reflects more, as at a flatter angle (Fresnel).
+  - Light seen through the surface is focused and spread by the waves.
+- **Glints:**
+  - A light behind and above the vessel makes moving sparkles on water.
+  - Thick liquids get a broad, smooth gloss instead.
+  - On the pond and ocean, the sky is mirrored and stretched in depth, so the moon leaves a glitter path broken up by the waves.
+- **Wall pops (sim):**
+  - **Sideways wander:** rising bubbles drift sideways in a slow, seeded zigzag at about 12 % of their rise speed [visual]; the phase is taken from the existing wobble phase, so there are no extra random draws. Before this, bubbles never moved sideways after spawning and so could never rise into a wall.
+  - **Burst at the wall:** a bubble whose drawn half-width meets a wall bursts against it. `Sim.wallPop` makes a soft, low-passed underwater tick (`TUNE.wallPopGain` 0.025 [tune]) with no surface ripple, and shows a collapse flash. It adds `counters.wallPops` and a `wallPop` log event that includes the height.
+  - **Drawn half-width:** `Sim.rEff(r)`, the radius ×(1 + 0.25 × flattening), as both renderers draw it. The renderers no longer add their own sideways wobble; the sim's wander replaces it.
+  - **Domes:** a dome that grows into a wall bursts early.
+  - **Spawning at a wall:** a bubble that spawns against a wall is placed just inside it, with a 3 % margin, so it is seen while it sounds.
+  - **Pond:** bubbles burst at the drawn basin wall. The 6 px `basin.margin` applies only to how x maps across the basin (`Sim.xSpan`), exactly as `toX` draws it.
+- **One wall shape:** `Sim.wallHalf(yf)` (sim units) and `wallHalfPx(g, y)` (renderers) share their constants from `CONTAINERS`:
+  - **Vessels:** `corner`, the floor-corner radius as a fraction of the drawn inner radius (glass 0, pot 0.07, tub 0.32).
+  - **Pond:** `bubblePx` and `basin` (top, wT, wB, exp, margin, refW).
+  - **GLSL:** reads the corner and the basin exponent through the `uShape` uniform, so nothing is duplicated.
+  - **Ocean:** has no walls.
+  - **Canvas independence:** the sim's wall test does not depend on the canvas. The vessel width is exact unless the view caps it at 84 % of the tank width; the pond is exact at its 1100 px reference width.
+- **Drawing guard:** both renderers keep every bubble, dome, wall-pop flash, surface foam bubble and the vent stone inside the walls at the actual canvas size, rounded corners included (`clampWall`). On canvases that differ from the reference, a bubble can then touch the wall slightly before or after the sim bursts it.
+- **Surface details:** wave trains finer than about 3 screen px, after the plane's foreshortening, fade out so they never alias. The wave amplitude has a small floor, so lava and honey still move. A mirrored point that falls outside a cutaway vessel shows the room, not a smeared wall.
+- **New test `tests/walls.cjs`:**
+  - **Sim, stepped directly:** in glass, pot, tub and pond, bubbles burst at a wall after rising (not only at birth). No live bubble's drawn half-width crosses a wall at any step. The same seed gives identical events.
+  - **Live page, in both the WebGL and 2D renderers:** every bubble actually drawn (`BF.drawn()`) lies inside `BF.wallHalfPx(y)` with a vent at either wall.
+  - **Slot reuse:** over a 60 s boil, every newly added particle starts at age 0 with no dome.
+- **Reviewer fixes, caught before commit:**
+  - **Disabled resets:** a trailing comment had swallowed the `pl`/`pdome` reset in `addParticle`. Reused particle slots would have kept their old age, and in a long session new bubbles would have vanished on their first step. The new slot-reuse test covers this.
+  - **Test settings:** the same slip had left rain and the faucet at their defaults in the walls test.
+  - **Not clamped:** flash glows can spill a few px past a wall. They are light, not a bubble outline.
+- **Screenshots:** `docs/screenshot_r5_surface.png` (before on the left, after on the right), `docs/screenshot_r5_walls.png`.
