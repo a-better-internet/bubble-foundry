@@ -300,7 +300,7 @@ User feedback on §2.14: the depth and fill sliders "don't work", the liquid nee
     - Absorption follows the chord length through the liquid (Beer–Lambert, `GL_OPT.sig`). The background is flipped and magnified by the liquid lens.
     - Dark total-internal-reflection edges, a focused back-light band, a meniscus and studio soft-box reflections.
     - A glossy table with a contact shadow, a cast shadow, a tinted lens caustic and a reflection of the vessel.
-  - **Pot / tub**: cutaways (front half removed). They show the cut wall and floor faces with bevels, the top of the rim, and a concave brushed-steel or porcelain inner back wall seen through the liquid. The pot has handles.
+  - **Pot / tub**: cutaways (front half removed). They show the cut wall and floor faces with bevels, the top of the rim, and a concave brushed-steel or porcelain inner back wall seen through the liquid. The pot has handles. *(Replaced by §2.18: whole vessels with a see-through front.)*
   - **Surface**: the liquid top is a 3D plane with Fresnel reflection of the environment and specular glints.
     - The 1-D wave field (a texture) and up to 24 ring ripples bend it. Ripples come from bursts, drops and rain, with wavelength and speed set per liquid.
     - Lava gets crust plates with glowing cracks.
@@ -348,7 +348,7 @@ User feedback: with boiling on, the bottom of the pot looked flatter than the re
 - **Screenshots**: `docs/screenshot_r3_pot_heat.png` (boil off, then low, mid and high heat), `docs/screenshot_r2_pot.png` (before).
 - **Scope:** the shimmer, nucleation and haze are pot-only, because only the pot sits on the hob. Open water keeps the plain heat strip. The 2D fallback draws its flame strip only when Heat > 0.
 - **Pot underside (follow-up, 2026-12-29):**
-  - **Base:** the front wall is now cut away only down to floor level, so the floor and base read as one solid steel disc. The front half of the floor is dry spun steel, because the liquid is cut at the centre plane. The wall's top edge is drawn at least about 2 px tall so it never breaks into dashes. The base side band has a rolled, darker bottom edge and a contact line.
+  - **Base:** the front wall is now cut away only down to floor level, so the floor and base read as one solid steel disc. The front half of the floor is dry spun steel, because the liquid is cut at the centre plane. The wall's top edge is drawn at least about 2 px tall so it never breaks into dashes. The base side band has a rolled, darker bottom edge and a contact line. *(Replaced by §2.18: whole vessels with a see-through front.)*
   - **Supports and flames:** the pan supports meet that bottom edge, and the base hides most of the burner, as it would from above. Flame light reaches the base band, and at high heat flame tongues lick out from under the edge (additive light).
   - **Bubbles:** nothing new is drawn above the floor's centre line, so bubbles and flashes stay visible (M1.7).
   - **Burner gap:** the gap between the base and the burner is max(24 px, 0.8 × the base ellipse height), so the flames stay visible under the base at every canvas size. Checked at 1280×720 and 1920×1200.
@@ -396,3 +396,38 @@ User feedback: make the liquid's top surface look more fluid and realistic; bubb
   - **Test settings:** the same slip had left rain and the faucet at their defaults in the walls test.
   - **Not clamped:** flash glows can spill a few px past a wall. They are light, not a bubble outline.
 - **Screenshots:** `docs/screenshot_r5_surface.png` (before on the left, after on the right), `docs/screenshot_r5_walls.png`.
+
+### 2.18 Whole 3D vessels with a see-through front (2026-12-30)
+User feedback: the pot and tub mixed 2D and 3D. The cutaway removed the front half, so the liquid was cut flat at the centre plane and its top showed only as a half ellipse, which reads as flat. Asked how to see inside instead, the user chose a see-through front.
+- **Whole vessels (render only):**
+  - The pot and tub are now complete round vessels, drawn like the glass. The liquid is a full volume: its top is the whole surface ellipse, and its front edge and lower edge follow the vessel's curve.
+  - **Pass 0:** each view ray is traced through the front wall and ends on the inner back wall or the floor. The liquid it crosses on the way, `L = R·si − z_hit`, colours it by absorption and scattering, as in the glass.
+  - **The floor** is whole and under water: caustics, vapour bubbles (nucleation sites) and heat shimmer cover all of it. Below its front edge, the floor fillet (the curve where floor meets wall) is seen through the liquid.
+- **See-through front wall (pass 1, over the bubbles):**
+  - It is brushed steel or glazed porcelain, lit as a cylinder with soft-box and rim-light streaks.
+  - It is faint at the centre (alpha 0.13 steel, 0.22 porcelain) and nearly opaque at the silhouettes, where the eye looks along the material.
+  - The front half of the rim, the rolled lip, and an opaque base below the floor complete it. The base is the bottom edge the pan supports meet; flame light and flame tongues show on it.
+  - `outerBottom(x)` and `floorFront(x)` give the vessel's lower silhouette and the floor's front edge, both rounded by `CONTAINERS.corner`. The tub's table reflection mirrors about `outerBottom`.
+- **Depth inside the volume:**
+  - Each particle has a depth `Sim.pz` across the vessel, from −1 (back) to +1 (front).
+  - **Fixed sources:** bubbles from a vent stone or boil site share their source's depth (`Sim.srcDepth(x)`, a smooth function of x), plus a small jitter. One source therefore makes one column.
+  - **Faucet, drips and the hand:** they enter at the centre plane, depth 0.
+  - **Rain:** each drop gets its own depth.
+  - **Tool:** a clicked bubble stays exactly where it was clicked.
+  - Depth comes from the existing random wobble phase, with no extra random draws, so the sound is unchanged.
+- **Drawing at depth:**
+  - A bubble's screen position moves by `z·k`, within the chord of the wall half-width at its height. That keeps it inside the volume and the floor fillet.
+  - It is dimmed by the liquid in front of it. Bubbles draw in two layers, back half then front half.
+  - Domes, burst flashes and their surface rings use the same depth. Specks spread through the volume, foam covers the whole surface ellipse within its chord, and the vent stone sits at its column's depth on the floor.
+  - The wall test still checks centre-plane positions; depth only moves bubbles inward from the wall.
+- **Surface on a round vessel:**
+  - The 1-D wave line bends the surface identically at every depth. On the pot and tub its slope is smoothed and turned down, otherwise it shows as ridges running front to back. Rings and `swell()` carry the 2-D detail; the line still moves the surface edges.
+  - In the WebGL vessel view, rain feeds the line lightly and adds rings instead. Rain stops adding rings once 16 of the 24 slots are in use, so it never evicts burst and drip rings.
+  - Reflection slopes are clamped, so steep drop waves don't throw the mirror image far off.
+  - These rain and reflection changes apply to the glass too.
+- **The 2D fallback is unchanged:** it still draws the old flat cross-section.
+- **New static test `tests/comments.cjs`:**
+  - A `//` comment must not swallow code that follows it on the same line.
+  - **Why:** this mistake disabled code three times. Twice it happened during this work and was caught before commit. The third was an older bug: the Audition button never changed to "■ Stop audition" while playing. That is now fixed, and the test flags it on the previous version.
+- **Screenshots:** `docs/screenshot_r6_vessels.png` (before above, after below).
+
