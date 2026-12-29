@@ -328,3 +328,22 @@ User feedback on §2.14: the depth and fill sliders "don't work", the liquid nee
   - **Shaders:** they use an order-safe `ss()` instead of `smoothstep` with reversed edges, which GLSL leaves undefined.
   - **Heat strip:** it shows under open water in the WebGL path.
 - **Deferred**: a shared per-container cross-section profile driving both the drawing and the mapping.
+
+### 2.16 Boiling pot: gas hob and a live floor (2026-12-29)
+User feedback: with boiling on, the bottom of the pot looked flatter than the rest of the scene. The changes are render-only and apply to the WebGL path.
+- **Stove instead of a table:**
+  - The pot stands on a black ceramic hob, 24 px above the burner on four cast-iron pan supports [visual].
+  - A burner cap with slots and a ring of 20 gas flames is drawn in perspective; the flames behind the cap are drawn behind it and the ones in front in front.
+  - Flame height and colour follow **Heat**: short and blue at low heat. At high heat they reach the base and spread along it, with orange tips.
+  - Flame light pools on the hob, the supports and the pot base.
+  - The 2D flame strip is now drawn only in the 2D fallback.
+- **Pot floor:**
+  - Faint spun-steel rings, a soft reflection, and shading where the floor meets the wall.
+  - When boiling, the floor gets a straw heat tint over the burner.
+  - Nucleation sites: small vapour bubbles cling to the floor and grow until they let go. Their number rises with Heat; they are drawn only and are not sim bubbles.
+- **Hot water:**
+  - Heat shimmer bends the view of the floor and lower walls.
+  - At high heat a haze of micro-bubbles rolls near the floor.
+  - Caustics brighten with the agitation.
+- **Screenshots**: `docs/screenshot_r3_pot_heat.png` (boil off, then low, mid and high heat), `docs/screenshot_r2_pot.png` (before).
+- **Scope:** the shimmer, nucleation and haze are pot-only, because only the pot sits on the hob. Open water keeps the plain heat strip. The 2D fallback draws its flame strip only when Heat > 0.
