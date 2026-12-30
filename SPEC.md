@@ -304,7 +304,7 @@ User feedback on §2.14: the depth and fill sliders "don't work", the liquid nee
   - **Surface**: the liquid top is a 3D plane with Fresnel reflection of the environment and specular glints.
     - The 1-D wave field (a texture) and up to 24 ring ripples bend it. Ripples come from bursts, drops and rain, with wavelength and speed set per liquid.
     - Lava gets crust plates with glowing cracks.
-  - **Open water**: the pond is a basin cut into layered soil with stones, under a blue-hour sky. The ocean has a seabed: a lit sand plane on top of a cut face of sand.
+  - **Open water**: the pond is a basin cut into layered soil with stones, under a blue-hour sky. The ocean has a seabed: a lit sand plane on top of a cut face of sand. *(In the WebGL view, replaced by §2.19: a 3D terrain block.)*
   - **Caustics**: domain-warped Voronoi line networks, drawn only on surfaces (inner floor, back wall, seabed, table). **No light rays** (removed from the 2D fallback too).
   - **Bubbles**: instanced quads with a transparent core, a silvery rim and a highlight.
     - Inside the glass they are attenuated by the liquid in front of them.
@@ -430,4 +430,33 @@ User feedback: the pot and tub mixed 2D and 3D. The cutaway removed the front ha
   - A `//` comment must not swallow code that follows it on the same line.
   - **Why:** this mistake disabled code three times. Twice it happened during this work and was caught before commit. The third was an older bug: the Audition button never changed to "■ Stop audition" while playing. That is now fixed, and the test flags it on the previous version.
 - **Screenshots:** `docs/screenshot_r6_vessels.png` (before above, after below).
+
+### 2.19 Open water as a 3D terrain block (2026-12-30)
+After the vessels became whole 3D objects (§2.18), the user asked for the same for the pond and ocean. Open water has no wall to look through, so the user chose a **3D terrain block**, like a museum diorama or geology block diagram.
+- **The view (WebGL only, render only):**
+  - A solid chunk of ground or sea stands on the studio table, seen from above and in front.
+  - Its **front face** is the cut through the sim's plane. The bubbles live there, so the sim's geometry and its hit tests are unchanged.
+  - Its **top face** recedes in perspective.
+  - Its **right side face** shows the strata.
+  - **Projection:** a world point (x, depth z behind the cut, on the level whose front edge is at screen y Y) draws at `x' = cx + (x−cx)·s(z) + z·ox`, `y' = Y − z·kz`, with `s(z) = 1 − (1−s0)·z/Z`. JS `blockProj` and GLSL `bUn` are exact inverses.
+  - **Parameters:** `BLOCK_VIEW` in the constants table: margins, top-face height, block depth, back-edge shift and shrink, and the pond's depth behind the cut.
+- **Pond:**
+  - A meadow-topped block with a bowl dug into it. The bowl is oval on the top face, with the same profile as the basin on the cut.
+  - Each view ray into the hollow is marched down level by level, so it ends on the far bank or on the water. The bank is weathered silt, mossy higher up and wet at the waterline; it is deliberately unlike the cut soil, so the hollow reads.
+  - The water is a receding oval, with rings and foam on it in perspective.
+- **Ocean:**
+  - A block of sea: the top face is the whole sea surface. The front face shows the water column, the seabed receding behind the cut, and sand over strata below. The side face shows the water, then the sediment.
+  - The block caps the seabed 12 px above its base. In shallow water the seabed plane never climbs above 60 % of the water column.
+  - The hydrophone now hangs inside the block's water.
+- **Pond basin table change:** `wT/wB 0.90/0.34 → 0.74/0.28`, `bottom 0.93 → 0.90`, so the pond fits inside the block with ground around it.
+  - **This is not only visual:** the sim's `wallHalf`/`xSpan` use the same table. Pond wall pops and the x spread of pond events change with it; the sound of a pond preset differs slightly from before. The wall tests still pass.
+  - The 2D fallback uses the same table, so its pond is narrower too; its banks and pebbles now follow the basin.
+- **Surface:**
+  - The 1-D wave line is the waves at the cut, so on open water its slope fades with depth behind the cut (`exp(zw/30)`). Otherwise it drew a ridge running back from the faucet.
+  - Glints on open water are toned down (×0.35).
+  - Rain rings spread over the whole top face.
+- **Drawing guards:** in the block view, ocean bubbles and domes are drawn inside the front face (`clampWall`). Water colour never goes negative-depth in wave troughs (`openWater` clamps d ≥ 0, a reviewer finding). Grass tufts on the front edge stop at the basin mouth.
+- **Not done:** a click on the top face maps to the sim plane, at the same x (no unprojection). The depth scale labels sit across the block's left edge.
+- **The 2D fallback is otherwise unchanged:** it still draws flat cross-sections.
+- **Screenshots:** `docs/screenshot_r7_openwater.png` (before above, after below).
 

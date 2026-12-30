@@ -617,10 +617,16 @@ const CONTAINERS = {
   // bubblePx = drawn bubble size in px per mm of radius [visual]. basin = the pond's drawn cross-section [visual]:
   // top/bottom edges as fractions of tank height, widths wT/wB as fractions of tank width, wall curve exponent, inner
   // margin in px, and refW = the tank width (px) at which the sim's wall pops match the drawing exactly.
-  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.93, defDepth:1.5, minD:0.05, maxD:1.6, bubblePx:1.8,
-           basin:{ top:0.30, wT:0.90, wB:0.34, exp:0.55, margin:6, refW:1100 } },
+  pond:  { name:'Pond',          open:true, airM:1.5, widthM:3, surf:0.34, bottom:0.90, defDepth:1.5, minD:0.05, maxD:1.6, bubblePx:1.8,
+           basin:{ top:0.30, wT:0.74, wB:0.28, exp:0.55, margin:6, refW:1100 } },
   ocean: { name:'Open ocean',    open:true, airM:1.5, widthM:4, surf:0.30, bottom:1.0,  defDepth:10,  minD:0.5,  maxD:30, bubblePx:1.8 },
 };
+// Open water in the WebGL view is drawn as a 3D terrain block (a block diagram) [visual]: pad = side margin (fraction
+// of tank width); topH = screen height of the receding top face and base = the block's bottom edge (fractions of tank
+// height); depth = the block's depth behind the cut as a fraction of its width; ox = how far the back edge shifts right
+// (fraction of topH), which shows the right side face; s0 = perspective shrink of the back edge; pondDz = the pond's
+// depth behind the cut as a fraction of its rim half-width.
+const BLOCK_VIEW = { pad:0.04, topH:0.19, base:0.96, depth:0.55, ox:0.55, s0:0.95, pondDz:0.62 };
 
 const SPACES = { none:{name:'None',mix:0,rt:1,damp:0.3}, room:{name:'Room',mix:0.18,rt:0.55,damp:0.35}, cave:{name:'Cave',mix:0.42,rt:3.2,damp:0.55} }; // [tune]
 
@@ -1115,15 +1121,24 @@ let DPR=window.devicePixelRatio||1;
 function fitCanvas(c,ctx){ DPR=window.devicePixelRatio||1; const r=c.getBoundingClientRect(); const w=Math.max(1,Math.round(r.width*DPR)), h=Math.max(1,Math.round(r.height*DPR));
   if(c.width!==w||c.height!==h){ c.width=w; c.height=h; } ctx.setTransform(DPR,0,0,DPR,0,0); return {W:r.width,H:r.height}; }
 
+// The terrain block for open water (WebGL view only; the 2D fallback keeps the flat cross-section). yT = screen y of
+// the top face's front edge (ground for the pond, the water for the ocean). See BLOCK_VIEW.
+function blockGeom(W,H,yT){ if(!GLR.ok) return null; const B=BLOCK_VIEW, Ht=H*B.topH, dxB=Ht*B.ox;
+  const x0=W*B.pad, x1=W*(1-B.pad)-dxB, Z=(x1-x0)*B.depth;
+  return {x0,x1,cx:(x0+x1)/2,yT,yB:H*B.base,Ht,Z,kz:Ht/Z,ox:dxB/Z,s0:B.s0,Dz:0}; }
+// world point (x, depth z behind the cut, on the level whose front edge is at screen y Y) → screen
+function blockProj(b,x,Y,z){ const s=1-(1-b.s0)*z/b.Z; return [b.cx+(x-b.cx)*s+z*b.ox, Y-z*b.kz]; }
 function computeGeom(W,H){
   const c=sim.cont(), g={W,H,open:!!c.open,c};
   if(c===CONTAINERS.pond){ // a basin cut into the ground: the water level follows the depth setting
-    const b=c.basin, yTop=H*b.top, yB=H*c.bottom, cx=W/2, hwT=W*b.wT/2, hwB=W*b.wB/2, f=clamp(sim.s.depth/c.maxD,0.02,1);
+    const b=c.basin, yTop=H*b.top, yB=H*c.bottom, hwT=W*b.wT/2, hwB=W*b.wB/2, f=clamp(sim.s.depth/c.maxD,0.02,1);
+    const blk=g.blk=blockGeom(W,H,yTop), cx=blk?blk.cx:W/2; if(blk) blk.Dz=Math.min(blk.Z*0.9,hwT*BLOCK_VIEW.pondDz);
     g.surf=yB-f*(yB-yTop); g.bottom=yB; const hw=hwB+(hwT-hwB)*Math.pow(clamp((yB-g.surf)/(yB-yTop),0,1),b.exp);
     g.x0=cx-hw; g.x1=cx+hw; g.pond={cx,yTop,yB,hwT,hwB}; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
   else if(c.open){ // open ocean: the seabed rises into view as the depth gets shallower (log scale)
     g.surf=H*c.surf; const f=clamp(Math.log(sim.s.depth/c.minD)/Math.log(c.maxD/c.minD),0,1);
-    g.bottom=g.surf+(H-g.surf)*(0.22+0.78*f); g.x0=0; g.x1=W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
+    const blk=g.blk=blockGeom(W,H,g.surf), yEnd=blk?blk.yB-12:H;   // the block keeps a strip of seabed sediment under the water
+    g.bottom=g.surf+(yEnd-g.surf)*(0.22+0.78*f); g.x0=blk?blk.x0:0; g.x1=blk?blk.x1:W; g.airPxPerM=g.surf/c.airM; g.rim=g.surf; }
   else { const pad=H*0.07, padB=H*0.13; g.pxPerM=(H-pad-padB)/c.viewH; let w=2*c.radius*g.pxPerM*c.widthScale; w=Math.min(w,W*0.84);
     g.x0=(W-w)/2; g.x1=g.x0+w; g.bottom=H-padB; g.rim=g.bottom-c.rimH*g.pxPerM; g.surf=g.bottom-sim.fill*c.rimH*g.pxPerM; g.airPxPerM=g.pxPerM; }
   g.toX=(x,yf)=>{ if(g.pond&&yf>0){ const y=g.surf+yf*(g.bottom-g.surf), hw=Math.max(4,gPondHwAt(g,y)-c.basin.margin); return g.pond.cx+(x-0.5)*2*hw; } return g.x0+x*(g.x1-g.x0); };
@@ -1134,7 +1149,7 @@ function computeGeom(W,H){
     if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
     return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
   g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*Math.max(20,g.surf-16) : g.surf+L*Math.max(20,g.bottom-g.surf-12); };
-  g.micX=()=>g.open? W-34 : Math.min(W-30,g.x1+34);
+  g.micX=()=>g.open? (g.blk? g.x1-30 : W-34) : Math.min(W-30,g.x1+34);   // the hydrophone stays in the block's water
   return g;
 }
 let G=null, pointer={x:-1,y:-1,in:false};
@@ -1419,9 +1434,9 @@ function drawTank(){ DRAWN.n=0;
   if(c.open){
     if(c===CONTAINERS.pond){
       const bk=ctx.createLinearGradient(0,(g.pond?g.pond.yTop:g.surf)-10,0,H); bk.addColorStop(0,'#26372b'); bk.addColorStop(0.5,'#1a261e'); bk.addColorStop(1,'#111a14');
-      ctx.fillStyle=bk; ctx.beginPath(); ctx.moveTo(0,g.surf-10); ctx.lineTo(g.x0+8,g.surf-3); ctx.quadraticCurveTo(g.x0+30,g.bottom,W*0.3,g.bottom); ctx.lineTo(W*0.7,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-3); ctx.lineTo(W,g.surf-10); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+      ctx.fillStyle=bk; ctx.beginPath(); ctx.moveTo(0,g.surf-10); ctx.lineTo(g.x0+8,g.surf-3); ctx.quadraticCurveTo(g.x0+30,g.bottom,g.pond.cx-g.pond.hwB,g.bottom); ctx.lineTo(g.pond.cx+g.pond.hwB,g.bottom); ctx.quadraticCurveTo(g.x1-30,g.bottom,g.x1-8,g.surf-3); ctx.lineTo(W,g.surf-10); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
       ctx.strokeStyle='rgba(120,150,110,0.25)'; ctx.lineWidth=1; ctx.stroke();
-      for(let i=0;i<46;i++){ const x=W*0.29+((i*97)%100)/100*W*0.42, s=2+(i%4); ctx.fillStyle=`rgba(${110+(i*13)%40},${100+(i*7)%30},${80+(i*5)%20},0.5)`; ctx.beginPath(); ctx.ellipse(x,g.bottom-1-(i%3),s,s*0.6,0,0,6.283); ctx.fill(); }
+      for(let i=0;i<46;i++){ const x=g.pond.cx-g.pond.hwB*0.95+((i*97)%100)/100*g.pond.hwB*1.9, s=2+(i%4); ctx.fillStyle=`rgba(${110+(i*13)%40},${100+(i*7)%30},${80+(i*5)%20},0.5)`; ctx.beginPath(); ctx.ellipse(x,g.bottom-1-(i%3),s,s*0.6,0,0,6.283); ctx.fill(); }
       ctx.strokeStyle='rgba(90,130,80,0.55)'; ctx.lineWidth=1.4;
       for(const bx of [0.02,0.035,0.97,0.985]){ for(let k=0;k<4;k++){ const x=W*bx+k*3, hgt=26+((k*17+bx*100)%20); ctx.beginPath(); ctx.moveTo(x,g.surf-6); ctx.quadraticCurveTo(x+2+Math.sin(t*1.3+k)*2,g.surf-6-hgt*0.6,x+5+Math.sin(t*1.1+k)*4,g.surf-6-hgt); ctx.stroke(); } }
     } else { const fl=ctx.createLinearGradient(0,g.bottom-24,0,g.bottom); fl.addColorStop(0,'rgba(0,0,0,0)'); fl.addColorStop(1,'rgba(0,0,0,0.5)'); ctx.fillStyle=fl; ctx.fillRect(0,g.bottom-24,W,24); }
@@ -1533,7 +1548,10 @@ uniform vec4 uBox;   // cx, R inner, Ro outer, k (ellipse ry / radius)
 uniform vec4 uLvl;   // rim, surf, bottom (inner), base thickness
 uniform vec4 uMisc;  // hasLiquid, fill, heat, depth in metres
 uniform vec4 uOpen;  // pond: cx, yTop, yBottom, half-width at top
-uniform vec4 uOpen2; // pond half-width at bottom, surface band height, open-water k, table back edge y
+uniform vec4 uOpen2; // pond half-width at bottom, the water's screen extent up the top face, open-water k (kz), table back edge y
+uniform vec4 uBlk;   // open-water terrain block: front face x0, x1, top front edge y, bottom edge y
+uniform vec4 uBlk2;  // block depth Z behind the cut, foreshortening kz, back shift per unit depth, back-edge shrink s0
+uniform float uDz;   // pond: depth of its rim oval behind the cut
 uniform vec3 uSig,uScat,uEmit; uniform vec4 uOpt; // turbidity, gloss, F0, micro ripple
 uniform float uCaust,uWaveE,uWaveN,uSpace;
 uniform vec2 uX01; uniform vec2 uShape;   // CONTAINERS: floor-corner fraction, pond basin wall exponent
@@ -1598,6 +1616,7 @@ vec3 surfaceTop(vec2 p,float zw,vec3 below){
   // slope of the 1-D wave line. It is the same at every depth, so on a round vessel it is smoothed and turned down:
   // otherwise it shows as ridges running front to back. Rings and swell() carry the 2-D detail.
   float gx=uCont<=2&&uCont>0? -(waveH(p.x+6.)-waveH(p.x-6.))/12.*.35 : -(waveH(p.x+2.)-waveH(p.x-2.))*.25, gz=0.;
+  if(uCont>=3) gx*=exp(zw/30.);   // open water: the line is the waves at the cut; they fade behind it
   for(int i=0;i<24;i++){ if(i>=uNRing) break; vec4 R=uRing[i]; vec2 d=vec2(p.x-R.x,zw-R.y); float dist=length(d)+1e-3;
     float ph=dist-R.z*uRingK.y; float e=exp(-ph*ph*uRingK.x*uRingK.x/16.)*exp(-R.z*1.4)*R.w; float dr=e*cos(ph*uRingK.x)*.32; gx+=dr*d.x/dist; gz+=dr*d.y/dist; }
   vec2 sw=swell(vec2(p.x,zw)); gx+=sw.x; gz+=sw.y;
@@ -1633,7 +1652,7 @@ vec3 surfaceTop(vec2 p,float zw,vec3 below){
   // (its half-vector sits ~3° off vertical, so only wave faces tilted that way light up)
   float g2=max(dot(n,normalize(vec3(.02,1.,.05))),0.);
   float thick=1.-clamp(uRingK.y/70.,.15,1.);                           // 0 for water, ~0.7 for honey, lava
-  col+=vec3(1.,.98,.95)*(pow(g2,6000.)*1.1*uOpt.y+pow(g2,500.)*.08*uOpt.y+pow(g2,70.)*.10*thick)*(uCont>=3?.6:1.);   // thick liquids: smooth glossy sheen
+  col+=vec3(1.,.98,.95)*(pow(g2,6000.)*1.1*uOpt.y+pow(g2,500.)*.08*uOpt.y+pow(g2,70.)*.10*thick)*(uCont>=3?.35:1.);   // thick liquids: smooth glossy sheen
   if(uLiq==4) col=mix(col,uScat*(.75+.5*fbm(vec2(p.x,zw)*.05)),.55)+vec3(.9,.85,.7)*pow(max(dot(n,Hh),0.),30.)*.25;
   if(uLiq==5){ vec3 vv=vor(vec2(p.x,zw)*.03+vec2(0.,uT*.01),uT*.05); float crack=1.-ss(0.,.09,vv.y-vv.x);
     vec3 crust=vec3(.075,.035,.025)*(.6+.8*noise(vec2(p.x,zw)*.2)); col=mix(crust+col*.08,uEmit*(1.1+.3*sin(uT*2.+p.x*.05)),crack); }
@@ -1847,10 +1866,46 @@ vec4 cutFront(vec2 p){
   c+=(vec3(.25,.4,1.)*.4+vec3(1.,.45,.15)*.35*heat)*heat*exp(-(yB-bt-p.y)/14.)*s;   // flame light creeping up the wall
   a=clamp(a,0.,1.); return vec4(c*a,a); }
 
-/* ---- open water: pond cutaway in the ground, open ocean with a seabed ---- */
+/* ---- open water as a 3D terrain block (a block diagram): a chunk of ground or sea seen from above and in front.
+   The front face is the cut through the sim's plane, where the bubbles are; the top face recedes in perspective and
+   the right side face shows the strata. A world point (x, depth z behind the cut, on the level whose front edge is at
+   screen y = Y) draws at x' = cx + (x-cx)·s(z) + z·ox, y' = Y - z·kz, with s(z) = 1 - (1-s0)·z/Z. [visual] ---- */
 float hwP(float y){ return uOpen2.x+(uOpen.w-uOpen2.x)*pow(clamp((uOpen.z-y)/max(1.,uOpen.z-uOpen.y),0.,1.),uShape.y); }
+float bCx(){ return .5*(uBlk.x+uBlk.y); }
+float bS(float z){ return 1.-(1.-uBlk2.w)*z/uBlk2.x; }
+vec2 bUn(vec2 p,float Y){ float z=(Y-p.y)/uBlk2.y; return vec2(bCx()+(p.x-z*uBlk2.z-bCx())/bS(z),z); }   // screen → world (x, z) on level Y
+// the right side face: (depth z, distance below its top edge), or (-1, -1) off the face
+vec2 bSide(vec2 p){ float a=uBlk2.z-(1.-uBlk2.w)*(uBlk.y-bCx())/uBlk2.x; if(a<=0.) return vec2(-1.);
+  float z=(p.x-uBlk.y)/a; if(z<0.||z>uBlk2.x) return vec2(-1.);
+  float dy=p.y-(uBlk.z-z*uBlk2.y); if(dy<0.||dy>uBlk.w-uBlk.z) return vec2(-1.); return vec2(z,dy); }
+// the studio the block stands in: the same dark wall and table as the vessels, with a soft contact shadow
+vec3 blkBack(vec2 p){
+  float yT=uBlk.w-uBlk2.x*uBlk2.y-4.;
+  if(p.y<yT){ float t=p.y/yT; vec3 c=mix(vec3(.045,.07,.088),vec3(.10,.135,.155),t*t);
+    return c+vec3(.05,.06,.065)*exp(-sq((p.x-bCx())/(uRes.x*.32))-sq((p.y-yT*.8)/(uRes.y*.3))); }
+  float tz=clamp((p.y-yT)/max(1.,uRes.y-yT),0.,1.); vec3 c=mix(vec3(.085,.10,.11),vec3(.03,.038,.044),sqrt(tz));
+  c+=vec3(.10,.11,.12)*exp(-(p.y-yT)/1.5); c*=.95+.05*noise(p*vec2(.015,.4));
+  vec2 w=bUn(p,uBlk.w); float dx=max(max(uBlk.x-w.x,w.x-uBlk.y),0.), dz=max(max(-w.y,w.y-uBlk2.x),0.);
+  return c*(1.-.75*exp(-length(vec2(dx,dz*uBlk2.y))/9.)); }
+// earth: p = texture coordinates, d = depth below the ground (px)
+vec3 soil(vec2 p,float d){
+  vec3 v=vor(p*.09+.4*vec2(noise(p*.05),noise(p*.05+9.)),0.);
+  vec3 c=mix(vec3(.14,.105,.07),vec3(.22,.175,.12),ss(10.,70.,d))*(.6+.55*fbm(p*vec2(.012,.07)+vec2(0.,d*.01)));
+  c*=.9+.12*sin(d*.11+fbm(p*.02)*4.);
+  c=mix(c,vec3(.08,.06,.045),ss(30.,0.,d)*.6);                       // dark topsoil
+  float st=ss(.40,.30,v.x)*step(.88,v.z);
+  vec3 stone=vec3(.21,.195,.17)*(.6+.7*hash(vec2(v.z,1.)))*(.45+.9*ss(.4,0.,v.x)); stone+=vec3(.04)*ss(.2,.05,length(p*.09-floor(p*.09)-.35));
+  c=mix(c,stone,st*.9);
+  return c+vec3(.1,.16,.07)*exp(-d/2.); }                               // grass roots along the top
+// the meadow on the block's top face, in world coordinates (x, z)
+vec3 grassTop(vec2 w){
+  float n=fbm(w*.025), t=noise(w*vec2(.4,.55))*.6+noise(w*vec2(1.1,1.5))*.4;
+  vec3 c=mix(vec3(.055,.08,.04),vec3(.10,.125,.06),n)*(.7+.5*t);
+  c=mix(c,vec3(.12,.10,.075)*(.7+.4*t),ss(.6,.75,fbm(w*.01+5.))*.7);   // bare patches
+  vec3 v=vor(w*.035,0.); float st=ss(.26,.18,v.x)*step(.94,v.z);
+  return mix(c,vec3(.17,.165,.15)*(.6+.5*ss(.26,0.,v.x)),st*.8); }      // a few stones
 vec3 openWater(vec2 p,float surf){
-  float d=p.y-surf, dm=d/max(1.,uLvl.z-surf)*uMisc.w; bool pond=uCont==3;
+  float d=max(0.,p.y-surf), dm=d/max(1.,uLvl.z-surf)*uMisc.w; bool pond=uCont==3;   // >= 0: wave troughs dip below surf
   float path=pond? 170. : 900.; vec3 T=exp(-uSig*path/100.)*(1.-uOpt.x);
   float light=(exp(-dm*(avgSig()*.6+uOpt.x*3.))*.85+.15)*(1.15-.5*ss(0.,1.,d/max(1.,uLvl.z-surf)));
   vec3 bg=pond? vec3(.16,.14,.10)*(.55+.5*fbm(p*.03)) : vec3(0.);
@@ -1858,48 +1913,78 @@ vec3 openWater(vec2 p,float surf){
   col+=liqEmit(p,d); if(uLiq==4) col*=.85+.3*noise(p*.35);
   col+=vec3(.85,.93,1.)*.35*exp(-d/1.3)*uOpt.y;
   return col; }
+// pond: how far a level (front-edge screen y) is from the bowl's wall along the view ray through p (<1 inside the hollow)
+float pondRho(vec2 p,float yl){ vec2 w=bUn(p,yl); float hw=max(1.,hwP(yl)); return length(vec2((w.x-uOpen.x)/hw,w.y/(uDz*hw/uOpen.w))); }
+// looking down into the pond from level y0 (the ground, or the cut): the ray meets the far bank or the water
+vec3 pondHole(vec2 p,float y0){
+  float surf=uLvl.y, Y=uOpen.y; float yl=surf; bool bank=false;
+  if(y0<surf){ float prev=y0;
+    for(int i=1;i<=14;i++){ float l=mix(y0,surf,float(i)/14.);
+      if(pondRho(p,l)>=1.){ float a=prev,b=l; for(int j=0;j<5;j++){ float m=.5*(a+b); if(pondRho(p,m)>=1.) b=m; else a=m; } yl=b; bank=true; break; }
+      prev=l; } }
+  vec2 w=bUn(p,yl); float hw=max(1.,hwP(yl));
+  float t=clamp((surf-yl)/max(1.,surf-Y),0.,1.);                         // up the bank: 0 at the waterline, 1 at the ground
+  float ang=atan(w.y/(uDz*hw/uOpen.w),(w.x-uOpen.x)/hw)*uOpen.w*.6;     // around the bowl, so the strata follow its levels
+  // the bank is a weathered surface, not a cut: smooth silt, mossy higher up, in the hollow's shade
+  vec2 tc=vec2(ang,yl*1.4); vec3 bk=mix(vec3(.075,.06,.042),vec3(.12,.10,.07),fbm(tc*vec2(.018,.05)))*(.8+.3*noise(tc*vec2(.25,.12)));
+  bk*=.85+.5*t+.08*sin(yl*.45+fbm(tc*.03)*3.);                          // faint old waterlines
+  bk=mix(bk,vec3(.05,.072,.035)*(.7+.5*noise(tc*.3)),ss(.55,.95,t)*.7);
+  bk=mix(bk*.45+vec3(0.,.008,.012),bk,ss(0.,.1,t));                      // wet near the water
+  bk=mix(bk,grassTop(w),ss(.88,1.,t));
+  if(bank) return bk;
+  vec3 below=uScat*.32+liqEmit(p,0.);
+  vec3 c=surfaceTop(vec2(w.x,p.y),-max(0.,w.y),below*1.5); c=mix(c,below,.15);
+  return mix(c,bk*.8,ss(.93,1.,pondRho(p,surf))*.7); }                   // the shoreline
 vec4 pondBack(vec2 p){
-  float cx=uOpen.x,yTop=uOpen.y,yB=uOpen.z,bandH=uOpen2.y,surf=uLvl.y, h=waveH(p.x);
-  float yFar=yTop-bandH; vec3 col=skyCol(p);
-  float tl=yFar-16.-26.*fbm(vec2(p.x*.011,0.))-7.*noise(vec2(p.x*.09,1.)); if(p.y>tl) col=vec3(.022,.035,.032);
-  if(p.y>yFar){ float t=clamp((p.y-yFar)/max(1.,yB-yFar),0.,1.);
-    vec3 bank=mix(vec3(.075,.10,.055),vec3(.095,.08,.06),ss(0.,.12,t))*(.55+.6*fbm(p*vec2(.02,.09)))*mix(1.1,.6,t);
-    float wet=ss(surf-bandH-7.,surf-bandH,p.y); bank=mix(bank,bank*.6+vec3(.0,.01,.015),wet); col=bank; }
-  float hwS=hwP(surf);
-  if(abs(p.x-cx)<hwS+2.&&p.y<=surf+h&&p.y>surf-bandH){ float zw=(p.y-surf-h)/uOpen2.z; vec3 below=uScat*.32+liqEmit(p,0.);
-    vec3 c=surfaceTop(p,zw,below*1.5); c=mix(c,below,.15); float zf=clamp((surf-p.y)/bandH,0.,1.); float hwF=hwS*(1.-.18*zf); float edge=ss(hwF,hwF-30.,abs(p.x-cx))*ss(surf-bandH,surf-bandH+5.,p.y); col=mix(col,c,edge); }
-  if(p.y>surf+h&&p.y<yB&&abs(p.x-cx)<hwP(p.y)) col=openWater(p,surf);
-  return vec4(col,1.); }
+  float Y=uOpen.y, surf=uLvl.y, cx=uOpen.x, h=waveH(p.x);
+  vec3 col=blkBack(p);
+  vec2 sd=bSide(p); if(sd.x>=0.) return vec4(soil(vec2(2000.+sd.x*1.3,Y+sd.y),sd.y)*.5*(1.-.2*sd.x/uBlk2.x),1.);
+  if(p.y>=Y){ // the front face: its soil is drawn in pass 1; here, what shows through the basin opening
+    if(p.x<uBlk.x||p.x>uBlk.y||p.y>uBlk.w||abs(p.x-cx)>=hwP(p.y)||p.y>uOpen.z) return vec4(col,1.);
+    if(p.y>surf+h) return vec4(openWater(p,surf),1.);
+    return vec4(pondHole(p,p.y),1.); }
+  vec2 w=bUn(p,Y); if(w.y>uBlk2.x||w.x<uBlk.x||w.x>uBlk.y) return vec4(col,1.);   // the top face
+  float rg=length(vec2((w.x-cx)/uOpen.w,w.y/uDz));
+  if(rg<1.) return vec4(pondHole(p,Y),1.);
+  vec3 c=grassTop(w)*1.1*mix(.6,1.,ss(1.,1.05,rg));                    // the turf edge at the rim casts a little shade
+  c=mix(c,vec3(.05,.07,.09),.22*w.y/uBlk2.x);                           // a touch of distance haze
+  return vec4(c+vec3(.05,.06,.04)*exp(-(Y-p.y)/1.2),1.); }              // the lit front edge
 vec4 pondFront(vec2 p){
-  float cx=uOpen.x,yTop=uOpen.y,yB=uOpen.z; float ground=yTop-2.+3.*(noise(vec2(p.x*.05,3.))-.5);
-  if(p.y<ground) { float gb=ground-p.y; float blade=step(.55,noise(vec2(p.x*.9,0.)))*step(gb,6.*noise(vec2(p.x*.37,2.)));
+  float cx=uOpen.x,yTop=uOpen.y,yB=uOpen.z;
+  if(p.x<uBlk.x||p.x>uBlk.y||p.y>uBlk.w) return vec4(0.);
+  float ground=yTop+1.5*(noise(vec2(p.x*.05,3.))-.5);
+  if(p.y<ground&&abs(p.x-cx)>=hwP(yTop)){ float gb=ground-p.y; float blade=step(.55,noise(vec2(p.x*.9,0.)))*step(gb,4.*noise(vec2(p.x*.37,2.)));
     return vec4(vec3(.09,.16,.07)*blade,blade); }
+  if(p.y<ground) return vec4(0.);   // no tufts across the basin mouth
   float hw=hwP(p.y); float dx=abs(p.x-cx)-hw; if(dx<0.&&p.y<yB) return vec4(0.);
   float dEdge=p.y<yB? dx : min(p.y-yB+max(0.,-dx),p.y-yB); dEdge=max(dEdge,0.);
-  float d=p.y-ground; vec3 v=vor(p*.09+.4*vec2(noise(p*.05),noise(p*.05+9.)),0.);
-  vec3 c=mix(vec3(.14,.105,.07),vec3(.22,.175,.12),ss(10.,70.,d))*(.6+.55*fbm(p*vec2(.012,.07)+vec2(0.,d*.01)));
-  c*=.9+.12*sin(d*.11+fbm(p*.02)*4.);
-  c=mix(c,vec3(.08,.06,.045),ss(30.,0.,d)*.6);
-  float st=ss(.06,0.,v.y-v.x-.04)*0.+ss(.40,.30,v.x)*step(.82,v.z);
-  vec3 stone=vec3(.25,.23,.20)*(.6+.8*hash(vec2(v.z,1.)))*(.45+.9*ss(.4,0.,v.x)); stone+=vec3(.06)*ss(.2,.05,length(p*.09-floor(p*.09)-.35));
-  c=mix(c,stone,st*.9);
-  c*=mix(.55,1.,ss(0.,10.,dEdge)); c+=vec3(.12,.11,.09)*exp(-dEdge/1.2);
-  c+=vec3(.1,.16,.07)*exp(-d/2.);
+  float d=p.y-ground; vec3 c=soil(p,d)*.85;
+  c*=mix(.55,1.,ss(0.,10.,dEdge)); c+=vec3(.16,.15,.12)*exp(-dEdge/1.6);  // the basin's cut edge
+  c*=mix(.7,1.,ss(0.,2.5,min(p.x-uBlk.x,uBlk.y-p.x)));                  // the block's vertical edges
   return vec4(c,1.); }
 vec4 oceanBack(vec2 p){
-  float surf=uLvl.y,bot=uLvl.z,bandH=uOpen2.y,h=waveH(p.x); vec3 col=skyCol(p);
-  if(p.y>surf-bandH&&p.y<=surf+h){ float zw=(p.y-surf-h)/uOpen2.z; col=mix(surfaceTop(p,zw,uScat*.5),col,ss(surf-bandH+6.,surf-bandH,p.y)); }
-  if(p.y>surf+h){ col=openWater(p,surf);
-    float bandS=bandH*.8;
-    if(p.y>bot-bandS){ float dm=uMisc.w; float light=exp(-dm*(avgSig()*.5+uOpt.x*3.))*.8+.2; float zs=clamp((p.y-(bot-bandS))/bandS,0.,1.);
-      vec3 sand=vec3(.46,.42,.33)*(.75+.25*noise(vec2(p.x*.03,zs*6.))+.1*sin(p.x*.12+zs*9.+noise(p*.02)*5.));
-      sand+=vec3(.8,.9,.95)*caust2(vec2(p.x/34.,zs*3.5),uT*.6)*uCaust*.45*light;
-      vec3 haze=uScat*(.6+.4*light); float far=1.-zs; col=mix(col,mix(sand*light,haze,far*.75),ss(0.,4.,p.y-(bot-bandS)));
-      if(p.y>bot){ float dd=p.y-bot; vec3 cut=vec3(.26,.235,.18)*(.7+.35*fbm(p*vec2(.02,.08)+vec2(0.,dd*.02)))*(1.-.55*ss(0.,160.,dd));
-        vec3 pv=vor(p*.06,0.); float pb=ss(.36,.26,pv.x)*step(.95,pv.z); cut=mix(cut,vec3(.34,.32,.28)*(.7+.4*(1.-pv.x)),pb*.6);
-        col=cut*(.55+.45*light)+vec3(.5,.45,.35)*exp(-dd/1.2)*.4; } } }
+  float surf=uLvl.y,bot=uLvl.z,h=waveH(p.x); vec3 col=blkBack(p);
+  vec2 sd=bSide(p);
+  if(sd.x>=0.){ float dW=bot-surf;   // the side: the water column, then the sediment under it
+    if(sd.y<dW){ vec3 c=openWater(vec2(p.x,surf+sd.y),surf)*.6; return vec4(c+vec3(.5,.6,.65)*exp(-sd.y/1.5)*.25,1.); }
+    float dd=sd.y-dW; return vec4(mix(soil(vec2(2000.+sd.x*1.3,bot+dd),dd+40.),vec3(.26,.235,.18),.45)*.55+vec3(.3,.27,.2)*exp(-dd/1.2)*.3,1.); }
+  if(p.x<uBlk.x||p.x>uBlk.y) return vec4(col,1.);
+  if(p.y<=surf+h){ vec2 w=bUn(p,surf); if(w.y>uBlk2.x||w.x<uBlk.x||w.x>uBlk.y) return vec4(col,1.);   // the top face: the sea surface
+    return vec4(surfaceTop(vec2(w.x,p.y),-max(0.,w.y),uScat*.5),1.); }
+  if(p.y>uBlk.w) return vec4(col,1.);
+  col=openWater(p,surf);   // the front face: the water column, with the seabed receding behind the cut, then the sediment
+  float bandS=min(uBlk2.x*uBlk2.y,(bot-surf)*.6);   // shallow water: the seabed never climbs to the waterline
+  if(p.y>bot-bandS){ float dm=uMisc.w; float light=exp(-dm*(avgSig()*.5+uOpt.x*3.))*.8+.2; vec2 w=bUn(p,bot); float zs=clamp(w.y/uBlk2.x,0.,1.);
+    vec3 sand=vec3(.46,.42,.33)*(.75+.25*noise(vec2(w.x*.03,w.y*.05))+.1*sin(w.x*.12+w.y*.08+noise(w*.02)*5.));
+    sand+=vec3(.8,.9,.95)*caust2(vec2(w.x/34.,w.y/60.),uT*.6)*uCaust*.45*light;
+    vec3 haze=uScat*(.6+.4*light); col=mix(col,mix(sand*light,haze,zs*.75),ss(0.,4.,p.y-(bot-bandS)));
+    if(p.y>bot){ float dd=p.y-bot; vec3 cut=mix(soil(p,dd+40.),vec3(.26,.235,.18)*(.7+.35*fbm(p*vec2(.02,.08)+vec2(0.,dd*.02))),.45)*(1.-.3*ss(0.,90.,dd));   // sand over strata
+      vec3 pv=vor(p*.06,0.); float pb=ss(.36,.26,pv.x)*step(.95,pv.z); cut=mix(cut,vec3(.34,.32,.28)*(.7+.4*(1.-pv.x)),pb*.6);
+      col=cut*(.55+.45*light)+vec3(.5,.45,.35)*exp(-dd/1.2)*.4; } }
   return vec4(col,1.); }
-
+// pass 1 over the bubbles: the edges of the water's cut face catch the light (additive)
+vec4 oceanFront(vec2 p){ if(p.y<uLvl.y||p.y>uLvl.z) return vec4(0.);
+  float e=min(abs(p.x-uBlk.x),abs(p.x-uBlk.y)); return vec4(vec3(.45,.58,.66)*.5*exp(-e/1.1),0.); }
 void main(){
   vec2 p=vec2(gl_FragCoord.x,uRes.y*uDPR-gl_FragCoord.y)/uDPR; vec4 c;
   if(uCont<=2){
@@ -1918,7 +2003,7 @@ void main(){
       vec4 v=uCont==0? vesselGlass(p) : vesselCut(p); col=mix(col,v.rgb,v.a); c=vec4(col,1.); }
     else c=uCont==0? glassFront(p) : cutFront(p);
   } else if(uCont==3) c=uPass==0? pondBack(p) : pondFront(p);
-  else c=uPass==0? oceanBack(p) : vec4(0.);
+  else c=uPass==0? oceanBack(p) : oceanFront(p);
   if(uPass==0) c.rgb+=(hash(p*uDPR+fract(uT*7.))-.5)/180.;
   O=c; }`;
 const GL_INST_VS=`#version 300 es
@@ -2011,7 +2096,10 @@ function glScene(gl,W,H,g,V,opt,pass){ const p=GLR.pS; gl.useProgram(p); const c
   const has=c.open?1:(sim.fill>0.01?1:0);
   gl.uniform4f(glU(p,'uMisc'),has,sim.fill,S.boil.on?S.boil.heat:0,sim.liquidDepth());
   if(g.pond) gl.uniform4f(glU(p,'uOpen'),g.pond.cx,g.pond.yTop,g.pond.yB,g.pond.hwT); else gl.uniform4f(glU(p,'uOpen'),W/2,g.surf,g.bottom,W/2);
-  gl.uniform4f(glU(p,'uOpen2'),g.pond?g.pond.hwB:W/2,H*0.07,0.1,V?V.yT:0);
+  const B=g.blk; let band=H*0.07;
+  if(B){ band=B.Ht; if(g.pond){ const hwS=gPondHwAt(g,g.surf); band=B.Dz*hwS/g.pond.hwT*B.kz; }   // the water's extent up the screen
+    gl.uniform4f(glU(p,'uBlk'),B.x0,B.x1,B.yT,B.yB); gl.uniform4f(glU(p,'uBlk2'),B.Z,B.kz,B.ox,B.s0); gl.uniform1f(glU(p,'uDz'),B.Dz); }
+  gl.uniform4f(glU(p,'uOpen2'),g.pond?g.pond.hwB:W/2,band,B?B.kz:0.1,V?V.yT:0);
   gl.uniform3fv(glU(p,'uSig'),opt.sig); gl.uniform3fv(glU(p,'uScat'),opt.scat); gl.uniform3fv(glU(p,'uEmit'),opt.emit);
   gl.uniform4f(glU(p,'uOpt'),opt.turb,opt.gloss,opt.F0,opt.rip);
   gl.uniform1f(glU(p,'uCaust'),opt.caust); gl.uniform1f(glU(p,'uWaveE'),GLR.lastE); gl.uniform1f(glU(p,'uWaveN'),FX.n); gl.uniform1f(glU(p,'uSpace'),S.space==='cave'?1:0);
@@ -2038,9 +2126,11 @@ function drawTankGL(){ DRAWN.n=0;
   gl.bindTexture(gl.TEXTURE_2D,GLR.tex); gl.texImage2D(gl.TEXTURE_2D,0,gl.R16F,FX.n+1,1,0,gl.RED,gl.FLOAT,FX.h);
   let e=0; for(let i=1;i<FX.n;i++) e+=Math.abs(FX.h[i+1]-FX.h[i-1]); GLR.lastE+=(Math.min(1,e/FX.n*1.2)-GLR.lastE)*Math.min(1,dtF*3);
   // ring ripples on the surface plane (world px: x, depth z; ring age, amplitude)
-  const zR=g.open?(H*0.07/0.1):0;   // open water: the band in front of the far edge; vessels: the chord at each ring's x
+  // open water: depth behind the cut (the block's top face, or the pond's water oval at the ring's x); vessels: the chord
+  const B=g.blk, hwS=g.pond?gPondHwAt(g,g.surf):0;
+  const zOpen=x=>!B? H*0.07/0.1 : g.pond? B.Dz*hwS/g.pond.hwT*Math.sqrt(Math.max(0,1-((x-g.pond.cx)/hwS)**2))*0.95 : B.Z*0.95;
   const rings=GLR.rings; for(let k=rings.length-1;k>=0;k--) if(t-rings[k].t0>2.4) rings.splice(k,1);
-  for(let k=0;k<24;k++){ const r=rings[rings.length-1-k], o=k*4; if(!r){ GLR.rb[o+3]=0; continue; } GLR.rb[o]=g.x0+r.x*(g.x1-g.x0); GLR.rb[o+1]=g.open? clamp(r.z,-1,0)*zR : clamp(r.z,-1,1)*Math.sqrt(Math.max(0,V.R*V.R-(GLR.rb[o]-V.cx)*(GLR.rb[o]-V.cx))); GLR.rb[o+2]=t-r.t0; GLR.rb[o+3]=r.amp; }
+  for(let k=0;k<24;k++){ const r=rings[rings.length-1-k], o=k*4; if(!r){ GLR.rb[o+3]=0; continue; } GLR.rb[o]=g.x0+r.x*(g.x1-g.x0); GLR.rb[o+1]=g.open? -Math.abs(clamp(r.z,-1,1))*zOpen(GLR.rb[o]) : clamp(r.z,-1,1)*Math.sqrt(Math.max(0,V.R*V.R-(GLR.rb[o]-V.cx)*(GLR.rb[o]-V.cx))); GLR.rb[o+2]=t-r.t0; GLR.rb[o+3]=r.amp; }
   // pass 0: set, vessel, liquid
   gl.disable(gl.BLEND); glScene(gl,W,H,g,V,opt,0);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -2079,7 +2169,9 @@ function drawTankGL(){ DRAWN.n=0;
   const ryS=g.open?H*0.07:V.R*V.k;
   for(let k=FX.foam.length-1;k>=0;k--){ const f=FX.foam[k]; f.life+=dtF; f.x+=f.vx*dtF; f.vx*=Math.exp(-dtF*1.5); if(f.life>f.max||f.x<0||f.x>1||(!g.open&&sim.fill<0.03)){ FX.foam.splice(k,1); continue; }
     const a=Math.min(1,f.life*8)*(1-f.life/f.max); let z=f.z??0; if(g.open) z=-Math.abs(z); else { const ui=(f.x-0.5)*2; z*=Math.sqrt(Math.max(0,1-ui*ui)); } const fc=look.foam;
-    glPush(clampWall(g,V,g.x0+f.x*(g.x1-g.x0),g.surf,f.r),g.surf+waveAt(f.x)+z*ryS*0.9-f.r*0.4,f.r,f.r*0.8,4,0,0,1,fc[0]/255,fc[1]/255,fc[2]/255,0.85*a); }
+    let fx=clampWall(g,V,g.x0+f.x*(g.x1-g.x0),g.surf,f.r), fy=g.surf+waveAt(f.x)+z*ryS*0.9, fs=1;
+    if(B){ const q=blockProj(B,fx,g.surf+waveAt(f.x),-z*zOpen(fx)); fs=1-0.35*(-z); fx=q[0]; fy=q[1]; }   // on the block's top face, in perspective
+    glPush(fx,fy-f.r*0.4*fs,f.r*fs,f.r*0.8*fs*(B?0.6:1),4,0,0,1,fc[0]/255,fc[1]/255,fc[2]/255,0.85*a); }
   glDrawInst(gl,W,H,opt);
   // pass 1: front glass, the pot's and tub's see-through front wall, pond soil
   glScene(gl,W,H,g,V,opt,1);
@@ -2103,7 +2195,7 @@ function wallHalfPx(g,y){ if(g.pond) return gPondHwAt(g,y); if(g.open) return In
   const R=(g.x1-g.x0)/2, cr=(g.c.corner||0)*R, y0=g.bottom-cr; return y>y0? R-cr+Math.sqrt(Math.max(0,cr*cr-(y-y0)*(y-y0))) : R; }
 // Keep a shape of half-width m inside the walls at height y (vent stone, flashes, and a guard for canvases whose
 // proportions differ from the sim's reference). Open ocean has no walls.
-function clampWall(g,V,x,y,m){ const half=wallHalfPx(g,y); if(!isFinite(half)) return x;
+function clampWall(g,V,x,y,m){ const half=wallHalfPx(g,y); if(!isFinite(half)) return g.blk? clamp(x,g.x0+m,g.x1-m) : x;   // the ocean block: drawn inside its front face
   const cx=g.pond?g.pond.cx:(g.x0+g.x1)/2, hw=Math.max(0,half-m); return cx+clamp(x-cx,-hw,hw); }
 function gPondHwAt(g,y){ const P=g.pond; return P.hwB+(P.hwT-P.hwB)*Math.pow(clamp((P.yB-y)/(P.yB-P.yTop),0,1),CONTAINERS.pond.basin.exp); }
 function glRing(x,z,t0,amp){ const r=GLR.rings; if(r.length>=24) r.shift(); r.push({x,z,t0,amp}); }
