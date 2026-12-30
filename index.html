@@ -799,12 +799,12 @@ class Sim {
   }
   removeParticle(i){ const j=--this.np; if(i!==j){ this.px[i]=this.px[j]; this.py[i]=this.py[j]; this.pr[i]=this.pr[j]; this.pk[i]=this.pk[j]; this.pt0[i]=this.pt0[j];
     this.pd[i]=this.pd[j]; this.pa[i]=this.pa[j]; this.pdt[i]=this.pdt[j]; this.pw[i]=this.pw[j]; this.pl[i]=this.pl[j]; this.pdome[i]=this.pdome[j]; this.pz[i]=this.pz[j]; } }
-  ripple(x,amp,z=0){ if(this.ripples.length>48) this.ripples.shift(); this.ripples.push({x,t:this.time,amp,z}); }
+  ripple(x,amp,z=0,top=false){ if(this.ripples.length>48) this.ripples.shift(); this.ripples.push({x,t:this.time,amp,z,top}); }   // top: a splash on open water's top face, behind the cut
   // depth of a fixed source at x: a smooth function of x, so one vent or boil site makes one column [visual]
   static srcDepth(x){ return 0.8*Math.sin(x*23.7+1.3); }
-  sprayAt(x,n,v){ for(let k=0;k<n&&this.spray.length<300;k++) this.spray.push({x,h:0.002,vx:(this.rand()-0.5)*v*0.6,vh:v*(0.4+0.6*this.rand()),t:this.time}); }
+  sprayAt(x,n,v,z=0){ for(let k=0;k<n&&this.spray.length<300;k++) this.spray.push({x,z,h:0.002,vx:(this.rand()-0.5)*v*0.6,vh:v*(0.4+0.6*this.rand()),t:this.time}); }
   // ---------- impacts ----------
-  impact(t,x,D,v,src){
+  impact(t,x,D,v,src,z=0){   // z: depth behind the cut on open water's top face, −1…0 (visual only)
     // D drop diameter mm, v impact m/s
     this.counters.impacts++;
     const liq=this.liq(), visc=liq.dampMul>1.5;
@@ -824,7 +824,7 @@ class Sim {
         if(src!=='rain'||this.rand()<0.15) this.addParticle(x,hd/this.liquidDepth(),r,1,res,src==='rain'?undefined:0);
       }
     }
-    if(src!=='rain'||this.rand()<0.08){ this.ripple(x,Math.min(1,D/4)); if(src!=='rain') this.sprayAt(x,3+Math.round(D),v*0.25); }
+    if(src!=='rain'||this.rand()<0.08){ this.ripple(x,Math.min(1,D/4),z,z!==0); if(src!=='rain') this.sprayAt(x,3+Math.round(D),v*0.25,z); }
   }
   burst(t,i,gloop){
     const r=this.pr[i], x=this.px[i], rmm=r*1e3;
@@ -880,7 +880,7 @@ class Sim {
     const pi=this.addParticle(x,Math.max(0.001,yf),r,1,res); if(pi>=0) this.pz[pi]=0;   // a clicked bubble stays where it was clicked
     return res.id;
   }
-  toolDrip(x,hAbove){ const D=this.s.drip.size*(0.9+0.2*this.rand()); this.drops.push({x,h:Math.max(0.005,hAbove),v:0,D,src:'drip'}); }
+  toolDrip(x,hAbove,z=0){ const D=this.s.drip.size*(0.9+0.2*this.rand()); this.drops.push({x,z,h:Math.max(0.005,hAbove),v:0,D,src:'drip'}); }
   // ---------- main step ----------
   step(dt){
     this.time+=dt; const t=this.time, s=this.s, liq=this.liq(), cont=this.cont(), depth=this.liquidDepth();
@@ -900,13 +900,13 @@ class Sim {
       this.timers.drip-=dt;
       if(this.timers.drip<=0){
         const per=1/s.drip.rate; this.timers.drip=per*(0.75+0.5*R());
-        this.drops.push({x:clamp(s.drip.x+(R()-0.5)*0.01,0,1),h:this.airTop()*0.95,v:0,D:s.drip.size*(0.92+0.16*R()),src:'drip'});
+        this.drops.push({x:clamp(s.drip.x+(R()-0.5)*0.01,0,1),z:this.cont().open?this.dripZ||0:0,h:this.airTop()*0.95,v:0,D:s.drip.size*(0.92+0.16*R()),src:'drip'});   // dripZ: where it was last clicked on a top face [visual]
       }
     }
     // --- falling drops ---
     for(let k=this.drops.length-1;k>=0;k--){
       const d=this.drops[k]; d.v+=PHYS.G*dt; d.h-=d.v*dt;
-      if(d.h<=0){ this.counters.drip++; this.impact(t,d.x,d.D,d.v,'drip'); this.drops.splice(k,1); }
+      if(d.h<=0){ this.counters.drip++; this.impact(t,d.x,d.D,d.v,'drip',d.z||0); this.drops.splice(k,1); }
     }
     // --- faucet ---
     const F=this.faucet;
@@ -1148,6 +1148,18 @@ function computeGeom(W,H){
   g.toSim=(px,py)=>{ let x=clamp((px-g.x0)/(g.x1-g.x0),0,1); if(g.pond&&py>g.surf){ const hw=Math.max(4,gPondHwAt(g,Math.min(py,g.bottom))-c.basin.margin); x=clamp((px-g.pond.cx)/(2*hw)+0.5,0,1); }
     if(py<g.surf) return {x,above:true,hAbove:(g.surf-py)/g.airPxPerM,yf:0};
     return {x,above:false,hAbove:0,yf:clamp((py-g.surf)/Math.max(1,g.bottom-g.surf),0,1)}; };
+  // Open water's top face (block view): the surface point under the pointer, as sim x and depth −1…0 behind the cut
+  // (the same depth fraction rings use). null off the water (the pond's meadow, the air, the front face).
+  g.toTop=(px,py)=>{ const B=g.blk; if(!B||py>=g.surf) return null; const z=(g.surf-py)/B.kz, sc=1-(1-B.s0)*z/B.Z, xw=B.cx+(px-z*B.ox-B.cx)/sc;
+    if(z>B.Z||xw<B.x0||xw>B.x1) return null; let x;
+    if(g.pond){ const hwS=gPondHwAt(g,g.surf), Dz=B.Dz*hwS/g.pond.hwT, u=(xw-g.pond.cx)/hwS; if(u*u+(z/Dz)*(z/Dz)>=1) return null;
+      x=clamp((xw-g.pond.cx)/(2*Math.max(4,hwS-c.basin.margin))+0.5,0,1); }
+    else x=clamp((xw-g.x0)/(g.x1-g.x0),0,1);
+    // x: in the water (bubbles, with the basin margin); xd: on the surface line (drops, spray, rings: toX without a depth)
+    const xd=clamp((xw-g.x0)/(g.x1-g.x0),0,1), zm=g.blkZ(xw); return {x,xd,z:zm>0?-clamp(z/zm,0,1):0}; };
+  g.blkZ=x=>{ const B=g.blk; if(!B) return 0; if(!g.pond) return B.Z*0.95; const hwS=gPondHwAt(g,g.surf); return B.Dz*hwS/g.pond.hwT*Math.sqrt(Math.max(0,1-((x-g.pond.cx)/hwS)**2))*0.95; };
+  // screen position of a point h metres above the surface at sim x and top-face depth z (drops, spray)
+  g.airAt=(x,h,z)=>{ const sx=g.toX(x), sy=g.airY(h); if(!g.blk||!z) return [sx,sy]; const q=blockProj(g.blk,sx,sy,-z*g.blkZ(sx)); return q; };
   g.micY=()=>{ const L=S.listener; return L<0? g.surf+L*Math.max(20,g.surf-16) : g.surf+L*Math.max(20,g.bottom-g.surf-12); };
   g.micX=()=>g.open? (g.blk? g.x1-30 : W-34) : Math.min(W-30,g.x1+34);   // the hydrophone stays in the block's water
   return g;
@@ -1257,7 +1269,8 @@ function specksDraw(ctx,look,g,t){
 /* ---- the liquid ---- */
 function waveFeed(g,look,dtF){
   const n=FX.n, t=sim.time;
-  for(const r of sim.ripples){ if(r.t>FX.lastRip){ wavePoke(r.x,2.6*r.amp*(look.c2<0.15?1.4:1),2+3*r.amp); glRing(r.x,r.z||0,r.t,Math.min(1.2,0.4+r.amp));
+  for(const r of sim.ripples){ if(r.t>FX.lastRip){ const near=g.blk&&r.top? Math.exp(-4*Math.abs(r.z)) : 1;   // a splash behind the cut barely moves the cut's wave line
+      wavePoke(r.x,2.6*r.amp*(look.c2<0.15?1.4:1)*near,2+3*r.amp); glRing(r.x,r.z||0,r.t,Math.min(1.2,0.4+r.amp));
       const nf=Math.round(2+r.amp*7); for(let k=0;k<nf&&FX.foam.length<260;k++) FX.foam.push({x:r.x+(Math.random()-0.5)*0.03*r.amp,r:0.8+Math.random()*2.2*r.amp,life:0,max:(look.c2<0.15?3:1)+Math.random()*1.6,vx:(Math.random()-0.5)*0.05,z:(Math.random()*2-1)*0.5}); } }
   if(sim.ripples.length) FX.lastRip=Math.max(FX.lastRip,sim.ripples[sim.ripples.length-1].t);
   const dr=sim.counters.rain-FX.lastRain; FX.lastRain=sim.counters.rain;
@@ -1485,11 +1498,11 @@ function drawOverlay(ctx,g,t,W,H,look){
       const fg=ctx.createLinearGradient(0,yb,0,yb-fl*2); fg.addColorStop(0,`rgba(80,140,255,${0.5+0.4*S.boil.heat})`); fg.addColorStop(0.45,`rgba(255,${150+Math.round(50*Math.sin(t*7+i))},60,${0.4+0.5*S.boil.heat})`); fg.addColorStop(1,'rgba(255,200,80,0)');
       ctx.fillStyle=fg; ctx.beginPath(); ctx.moveTo(x-6,yb); ctx.quadraticCurveTo(x+Math.sin(t*9+i)*3,yb-fl*2.2,x+6,yb); ctx.fill(); } }
   // drops & spray: shaded teardrops
-  for(const d of sim.drops){ const x=g.toX(d.x), y=g.airY(d.h), rr=clamp(d.D*0.5*(g.open?1.4:g.pxPerM/1000),1.5,6);
+  for(const d of sim.drops){ const [x,y]=g.airAt(d.x,d.h,d.z), rr=clamp(d.D*0.5*(g.open?1.4:g.pxPerM/1000),1.5,6);
     const dg=ctx.createRadialGradient(x-rr*0.35,y-rr*0.2,0,x,y,rr*1.6); dg.addColorStop(0,'rgba(255,255,255,0.95)'); dg.addColorStop(0.35,rgba(lc,0.8)); dg.addColorStop(1,rgba(mixC(lc,[20,40,60],0.5),0.75));
     ctx.fillStyle=dg; ctx.beginPath(); ctx.moveTo(x,y-rr*2.2); ctx.quadraticCurveTo(x+rr,y-rr*0.3,x,y+rr); ctx.quadraticCurveTo(x-rr,y-rr*0.3,x,y-rr*2.2); ctx.fill(); }
   ctx.fillStyle=rgba(lc,0.75);
-  for(const p of sim.spray){ ctx.fillRect(g.toX(p.x)-1,g.airY(p.h)-1,2,2); }
+  for(const p of sim.spray){ const [x,y]=g.airAt(p.x,p.h,p.z); ctx.fillRect(x-1,y-1,2,2); }
   // faucet
   const F=sim.faucet;
   if(S.tool==='faucet'&&(pointer.in||F.latched||F.active)){
@@ -2128,7 +2141,7 @@ function drawTankGL(){ DRAWN.n=0;
   // ring ripples on the surface plane (world px: x, depth z; ring age, amplitude)
   // open water: depth behind the cut (the block's top face, or the pond's water oval at the ring's x); vessels: the chord
   const B=g.blk, hwS=g.pond?gPondHwAt(g,g.surf):0;
-  const zOpen=x=>!B? H*0.07/0.1 : g.pond? B.Dz*hwS/g.pond.hwT*Math.sqrt(Math.max(0,1-((x-g.pond.cx)/hwS)**2))*0.95 : B.Z*0.95;
+  const zOpen=x=>!B? H*0.07/0.1 : g.blkZ(x);
   const rings=GLR.rings; for(let k=rings.length-1;k>=0;k--) if(t-rings[k].t0>2.4) rings.splice(k,1);
   for(let k=0;k<24;k++){ const r=rings[rings.length-1-k], o=k*4; if(!r){ GLR.rb[o+3]=0; continue; } GLR.rb[o]=g.x0+r.x*(g.x1-g.x0); GLR.rb[o+1]=g.open? -Math.abs(clamp(r.z,-1,1))*zOpen(GLR.rb[o]) : clamp(r.z,-1,1)*Math.sqrt(Math.max(0,V.R*V.R-(GLR.rb[o]-V.cx)*(GLR.rb[o]-V.cx))); GLR.rb[o+2]=t-r.t0; GLR.rb[o+3]=r.amp; }
   // pass 0: set, vessel, liquid
@@ -2403,8 +2416,9 @@ tank.addEventListener('pointerdown',e=>{
   const p=tankPos(e); pointer={...p,in:true,down:true}; tank.setPointerCapture(e.pointerId);
   if(Math.hypot(p.x-G.micX(),p.y-G.micY())<16){ micDrag=true; return; }
   const s=G.toSim(p.x,p.y);
-  if(S.tool==='bubble'){ sim.toolBubble(s.x,s.above?0.002:Math.max(0.002,s.yf),S.bubbleR); }
-  else if(S.tool==='drip'){ S.drip.x=s.x; sim.toolDrip(s.x,s.above?s.hAbove:sim.airTop()*0.95); }
+  const tp=G.toTop?G.toTop(p.x,p.y):null;   // a click on open water's top face: that spot on the surface
+  if(S.tool==='bubble'){ if(tp) sim.toolBubble(tp.x,0.002,S.bubbleR); else sim.toolBubble(s.x,s.above?0.002:Math.max(0.002,s.yf),S.bubbleR); }
+  else if(S.tool==='drip'){ if(tp){ S.drip.x=tp.xd; sim.dripZ=tp.z; sim.toolDrip(tp.xd,sim.airTop()*0.95,tp.z); } else { S.drip.x=s.x; sim.dripZ=0; sim.toolDrip(s.x,s.above?s.hAbove:sim.airTop()*0.95); } }
   else if(S.tool==='faucet'){ const F=sim.faucet; F.x=s.x; F.h=s.above?Math.max(0.005,s.hAbove):0.005; if(e.shiftKey){ F.latched=!F.latched; F.active=F.latched; } else F.active=true;
     if(e.pointerType==='pen'&&e.pressure>0){ S.faucet.flow=e.pressure; syncUI(); } }
   else if(S.tool==='hand'){ const H=sim.hand; H.down=true; H.moved=false; H.speed=0; H.t=0; updateHand(p,true); H.wasSub=H.sub; }
@@ -2438,7 +2452,9 @@ function hud(){
   const g=G; if(!g) return; let s='';
   const tl={bubble:'BUBBLE',drip:'DRIP',faucet:'FAUCET',hand:'HAND'}[S.tool];
   s+=`<span class="t">${tl}</span>`;
-  if(pointer.in){ const p=g.toSim(pointer.x,pointer.y), liq=sim.liq();
+  const onTop=pointer.in&&g.toTop?g.toTop(pointer.x,pointer.y):null;
+  if(onTop&&S.tool==='drip') s+=' · onto the surface here'; else if(onTop&&S.tool==='bubble') s+=' · just under the surface, at the cut';
+  else if(pointer.in){ const p=g.toSim(pointer.x,pointer.y), liq=sim.liq();
     if(p.above) s+=` · ${(p.hAbove*100).toFixed(1)} cm above surface`;
     else { const h=p.yf*sim.liquidDepth(); s+=` · depth ${h<1?(h*100).toFixed(1)+' cm':h.toFixed(2)+' m'}`;
       if(S.tool==='bubble') s+=` · r ${S.bubbleR.toFixed(2)} mm → ${fmtHz(physics.f0(S.bubbleR*1e-3,h,liq))}`; } }

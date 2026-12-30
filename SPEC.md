@@ -456,7 +456,28 @@ After the vessels became whole 3D objects (§2.18), the user asked for the same 
   - Glints on open water are toned down (×0.35).
   - Rain rings spread over the whole top face.
 - **Drawing guards:** in the block view, ocean bubbles and domes are drawn inside the front face (`clampWall`). Water colour never goes negative-depth in wave troughs (`openWater` clamps d ≥ 0, a reviewer finding). Grass tufts on the front edge stop at the basin mouth.
-- **Not done:** a click on the top face maps to the sim plane, at the same x (no unprojection). The depth scale labels sit across the block's left edge.
+- **Not done:** the depth scale labels sit across the block's left edge. *(Top-face clicks: done in §2.20.)*
 - **The 2D fallback is otherwise unchanged:** it still draws flat cross-sections.
 - **Screenshots:** `docs/screenshot_r7_openwater.png` (before above, after below).
+
+### 2.20 Clicks on open water's top face (2026-12-30)
+The user asked for clicks on the top face to drop things where they point.
+- **Mapping:** `g.toTop(px, py)` is the exact inverse of `blockProj` on the surface level.
+  - It returns the clicked spot as sim x, with `x` for in-water use (the pond's basin margin applied) and `xd` for the surface line (drops, spray, rings).
+  - It also returns the depth behind the cut, −1…0, the fraction `g.blkZ(x)` uses for rings.
+  - It returns null off the water: the pond's meadow and bank, the air, the front face.
+- **Drip tool:** the drop falls onto the clicked spot, drawn in perspective (`g.airAt`). Its splash ring and spray appear there.
+  - Automatic drips keep falling at the last clicked depth (`sim.dripZ`, open water only).
+  - The bubble a drip entrains still appears at the cut, where all bubbles live.
+- **Bubble tool:** a top-face click spawns the bubble just under the surface at the clicked x, at the cut. The status line says so.
+- **Faucet and hand:** unchanged; they still work in the cut plane.
+- **Sound:** the depth is visual only. `impact`, `sprayAt` and `toolDrip` carry it without extra random draws, so the sound and determinism are unchanged.
+- **Splash waves behind the cut:** they barely move the cut's 1-D wave line (`exp(−4|z|)`).
+  - Only top-face splashes are damped (`ripple.top`).
+  - **Reviewer fix:** at first, every ripple with a depth was damped, which included bubble bursts drawn at the cut.
+- **Clamping at the back:** clicks in the back 5 % of the water land at the 95 % line that rings use. Drops aimed far back start above the canvas, so only the end of their fall shows.
+- **Test:** `tests/topface.cjs`, for the ocean and the pond.
+  - The click round-trips to x and depth, and the drop lands within 0.5 px of the clicked pixel.
+  - The drop and its ring carry the clicked spot, and the splash is marked as a top-face ripple.
+  - Meadow and air clicks return null.
 
